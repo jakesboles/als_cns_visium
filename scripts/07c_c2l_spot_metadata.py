@@ -1,9 +1,16 @@
 # Pulls C2L's per-spot cell-type abundance predictions out of 07b's saved
 # Visium-mapped objects (data/07_c2l/{tissue}_{label_set}_adata_vis_after.h5ad)
-# and reshapes them into one flat per-spot CSV per label set, meant to be
-# read in R and joined onto a Seurat object's @meta.data by barcode (see the
-# join-key note below). Pure read/reshape of already-saved 07b output --
-# does not touch or rerun 07a/07b.
+# and reshapes them into one flat per-spot CSV per (tissue, label_set) combo
+# -- 4 tables total, written into that combo's existing
+# results/07_c2l/{combo}/ subfolder (the same one 07a/07b already write
+# their own diagnostic plots/CSVs into), meant to be read in R and joined
+# onto a Seurat object's @meta.data by barcode (see the join-key note
+# below). Separate tables per tissue, not one combined mcx+sc table, since
+# that's the shape that matches this repo's existing per-combo results
+# layout and the per-combo level C2L itself actually operates at (07a/07b
+# never produce a cross-tissue object -- see CLAUDE.md's own cross-tissue
+# discussion). Pure read/reshape of already-saved 07b output -- does not
+# touch or rerun 07a/07b.
 #
 # Deliberately does NOT bake in an "enriched for cell type X" threshold call
 # anywhere -- per explicit user request, the point is to hand over the raw
@@ -41,10 +48,9 @@
 # against the Seurat object's @meta.data before trusting the join, same
 # caution as any other cross-script barcode join in this repo.
 #
-# Covers both label sets (discrete, microglia_subtypes) in one run, one
-# output CSV per label set -- this step is cheap (reshaping already-saved
-# obsm matrices, no model fitting), so unlike 07a/07b it is not a SLURM
-# array job.
+# Loops over all 4 (tissue, label_set) combos itself in one process --
+# this step is cheap (reshaping already-saved obsm matrices, no model
+# fitting), so unlike 07a/07b it is not a SLURM array job.
 
 import os
 
@@ -56,19 +62,16 @@ os.chdir("/projects/b1169/boles/als_cns_visium")
 
 input_dir = "data/07_c2l/"
 results_dir = "results/07_c2l/"
-os.makedirs(results_dir, exist_ok=True)
 
 TISSUES = ["mcx", "sc"]
 LABEL_SETS = ["discrete", "microglia_subtypes"]
 QUANTILES = ["q0001", "q05", "q50", "q95"]
 
-for label_set in LABEL_SETS:
-    print(f"### {label_set} ###")
-    tables = []
-
-    for tissue in TISSUES:
-        print(f"  reading {tissue}")
-        adata = sc.read_h5ad(f"{input_dir}{tissue}_{label_set}_adata_vis_after.h5ad")
+for tissue in TISSUES:
+    for label_set in LABEL_SETS:
+        combo = f"{tissue}_{label_set}"
+        print(f"### {combo} ###")
+        adata = sc.read_h5ad(f"{input_dir}{combo}_adata_vis_after.h5ad")
 
         quant = {}
         for q in QUANTILES:
@@ -91,19 +94,17 @@ for label_set in LABEL_SETS:
         prop_q05 = quant["q05"].div(total_cells_q05, axis=0).fillna(0)
         parts.append(prop_q05.add_prefix("prop_q05_"))
 
-        df = pd.concat(parts, axis=1)
-        df["total_estimated_cells_q05"] = total_cells_q05
-        df["dominant_cell_type_q05"] = prop_q05.idxmax(axis=1)
-        df["dominant_cell_type_prop_q05"] = prop_q05.max(axis=1)
+        spot_meta = pd.concat(parts, axis=1)
+        spot_meta["total_estimated_cells_q05"] = total_cells_q05
+        spot_meta["dominant_cell_type_q05"] = prop_q05.idxmax(axis=1)
+        spot_meta["dominant_cell_type_prop_q05"] = prop_q05.max(axis=1)
         with np.errstate(divide="ignore", invalid="ignore"):
-            df["composition_shannon_entropy_q05"] = -(
+            spot_meta["composition_shannon_entropy_q05"] = -(
                 prop_q05 * np.log(prop_q05.where(prop_q05 > 0))
             ).sum(axis=1)
-        df["tissue"] = tissue
 
-        tables.append(df)
-
-    spot_meta = pd.concat(tables, axis=0)
-    out_path = f"{results_dir}c2l_spot_metadata_{label_set}.csv"
-    spot_meta.to_csv(out_path)
-    print(f"  wrote {out_path} ({spot_meta.shape[0]} spots, {spot_meta.shape[1]} columns)")
+        combo_results_dir = f"{results_dir}{combo}/"
+        os.makedirs(combo_results_dir, exist_ok=True)
+        out_path = f"{combo_results_dir}c2l_spot_metadata.csv"
+        spot_meta.to_csv(out_path)
+        print(f"  wrote {out_path} ({spot_meta.shape[0]} spots, {spot_meta.shape[1]} columns)")
