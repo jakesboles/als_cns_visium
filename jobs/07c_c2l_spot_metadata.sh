@@ -4,7 +4,7 @@
 #SBATCH --job-name 07c_c2l_spot_metadata
 #SBATCH --nodes 1
 #SBATCH --ntasks-per-node 1
-#SBATCH --mem 32GB
+#SBATCH --mem 250GB
 #SBATCH --time 1:00:00
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%j.log
 #SBATCH --verbose
