@@ -39,6 +39,16 @@
 # summaries of the same q05 numbers, kept separate from the raw per-quantile
 # columns so either can be ignored independently.
 #
+# Each obsm/{q}_cell_abundance_w_sf table's own columns are NOT bare cell
+# type names -- confirmed against cell2location's own sample2df_obs()
+# (models/base/_pyro_mixin.py): it names them
+# f"{summary_name}cell_abundance_w_sf_{celltype}", e.g.
+# "q05cell_abundance_w_sf_Microglia2". That prefix is stripped right after
+# reading each table (below), before this script's own `{q}_`/`prop_q05_`
+# prefixes go on -- otherwise columns come out doubled, e.g.
+# "q05_q05cell_abundance_w_sf_Microglia2" (a real naming bug caught after
+# an actual run produced exactly that column name).
+#
 # Join key: barcodes (adata.obs_names) trace back unchanged through
 # 07a/07b <- 06b <- 06a's `write.csv(obj@meta.data, ..., row.names = T)`
 # (confirmed in 06a_c2l_object_prep.R) <- 06b's `pd.read_csv(...,
@@ -102,6 +112,7 @@ for tissue in TISSUES:
             quant = {}
             for q in QUANTILES:
                 df_q = ad.experimental.read_elem(f[f"obsm/{q}_cell_abundance_w_sf"])
+                df_q.columns = df_q.columns.str.removeprefix(f"{q}cell_abundance_w_sf_")
                 df_q.index = obs_names
                 quant[q] = df_q
 
