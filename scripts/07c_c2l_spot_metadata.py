@@ -51,12 +51,37 @@
 # Loops over all 4 (tissue, label_set) combos itself in one process --
 # this step is cheap (reshaping already-saved obsm matrices, no model
 # fitting), so unlike 07a/07b it is not a SLURM array job.
+#
+# Does NOT load the saved .h5ad as a full AnnData (originally did, via
+# sc.read_h5ad() -- that OOM'd at 250GB on the cluster). Root cause,
+# confirmed directly against the installed anndata==0.10.8 source
+# (_io/h5ad.py): sc.read_h5ad()/ad.read_h5ad() load every top-level
+# slot into memory, and 07b_c2l.py writes one DENSE (n_spots x n_genes)
+# layer PER CELL TYPE (`for i, n in enumerate(mod.factor_names_):
+# adata_vis.layers[n] = expected_dict['mu'][i]`) -- with
+# microglia_subtypes' many fine-grained labels, that's dozens of full
+# gene-expression-sized dense matrices, none of which this script ever
+# uses (it only ever touched .obsm and .obs_names). backed='r' does NOT
+# avoid this either -- confirmed against the same source: read_h5ad's
+# own backed path (read_h5ad_backed()) only defers X; its own
+# `attributes = ["obsm", "varm", "obsp", "varp", "uns", "layers"]` list
+# is read eagerly via read_elem() regardless of backed mode, so .layers
+# still loads fully either way.
+#
+# Fixed by reading only the specific HDF5 groups actually needed --
+# `obs` (for barcodes) and each `obsm/{q}_cell_abundance_w_sf` table --
+# via anndata.experimental.read_elem() on the individual h5py group,
+# never constructing an AnnData object at all. This is anndata's own
+# supported partial-read mechanism (its own backed-mode docstring
+# points at exactly this technique), and it skips /X and /layers
+# entirely rather than merely deferring them.
 
 import os
 
+import anndata as ad
+import h5py
 import numpy as np
 import pandas as pd
-import scanpy as sc
 
 os.chdir("/projects/b1169/boles/als_cns_visium")
 
@@ -71,13 +96,14 @@ for tissue in TISSUES:
     for label_set in LABEL_SETS:
         combo = f"{tissue}_{label_set}"
         print(f"### {combo} ###")
-        adata = sc.read_h5ad(f"{input_dir}{combo}_adata_vis_after.h5ad")
 
-        quant = {}
-        for q in QUANTILES:
-            df_q = adata.obsm[f"{q}_cell_abundance_w_sf"].copy()
-            df_q.index = adata.obs_names
-            quant[q] = df_q
+        with h5py.File(f"{input_dir}{combo}_adata_vis_after.h5ad", "r") as f:
+            obs_names = ad.experimental.read_elem(f["obs"]).index
+            quant = {}
+            for q in QUANTILES:
+                df_q = ad.experimental.read_elem(f[f"obsm/{q}_cell_abundance_w_sf"])
+                df_q.index = obs_names
+                quant[q] = df_q
 
         # raw abundance at every saved quantile, per cell type -- the inputs
         # needed to define "enriched" any way desired downstream
