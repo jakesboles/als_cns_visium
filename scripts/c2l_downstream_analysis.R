@@ -271,49 +271,8 @@ write.csv(stats_df,
           file = paste0(results_out, "lmer_group_comparisons.csv"),
           row.names = F)
 
-# eta_sq_partial is only meaningful because fit[[]] now comes from
-# lmerTest::lmer() (see header note) -- df2 is a real Satterthwaite
-# approximation here, not Inf, so (df1*F)/(df1*F+df2) reflects actual
-# effect magnitude rather than mathematically collapsing to 0. p_adj is
-# BH-corrected PER model term (across cells), not pooled across every
-# term -- group/compartment/group:compartment/the covariate are
-# different hypotheses, so correcting them together would be too
-# conservative.
-#
-# neg_log10_p: with thousands of spots, joint_tests()'s own p.value can
-# genuinely underflow to exactly 0 in double precision for a large
-# enough F-statistic -- a real floating-point floor in the F-distribution
-# tail-probability calculation itself, not a write.csv/display rounding
-# issue (format() at the default 7 significant figures would still show
-# a correctly-scaled tiny number in scientific notation; it's pf()'s own
-# linear-scale result that's already exactly 0.0 by the time it gets
-# here). Computed directly from the already-saved F.ratio/df1/df2 via
-# pf(..., log.p = TRUE), which returns a finite ln(p) via a numerically
-# stable path that doesn't underflow the same way -- then converted to
-# -log10(p) (positive, larger = more significant, the standard genomics-
-# style scale). Does NOT fix p_adj the same way (p_adj inherits p.value's
-# 0s via a direct BH formula on the linear scale) -- ask if that's wanted
-# too; it'd need p.adjust()'s own algorithm reimplemented in log-space,
-# not just a one-line conversion like this one.
 joint_tests_df <- list_rbind(compact(joint_tests_list)) %>%
-  dplyr::rename("term" = "model term") %>%
-  mutate(eta_sq_partial = (df1 * F.ratio) / (df1 * F.ratio + df2),
-         neg_log10_p = -pf(F.ratio, df1, df2, lower.tail = FALSE, log.p = TRUE) / log(10)) %>%
-  group_by(term) %>%
-  mutate(p_adj = p.adjust(p.value, method = "BH")) %>%
-  ungroup() %>%
-  mutate(sig = case_when(
-           p.value < 0.001 ~ "***",
-           p.value < 0.01  ~ "**",
-           p.value < 0.05  ~ "*",
-           TRUE ~ ""
-         ),
-         sig_adj = case_when(
-           p_adj < 0.001 ~ "***",
-           p_adj < 0.01  ~ "**",
-           p_adj < 0.05  ~ "*",
-           TRUE ~ ""
-         ))
+  dplyr::rename("term" = "model term")
 
 write.csv(joint_tests_df,
           file = paste0(results_out, "lmer_joint_tests_combined.csv"),
