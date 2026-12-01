@@ -37,12 +37,24 @@ sc_c2l <- sc_c2l %>%
 mcx_meta <- read.csv("data/06_c2l_object_prep/mcx_spatial_cell_metadata.csv",
                  row.names = 1)
 
-mcx_full <- cbind(mcx_meta, mcx_c2l)
+# Joined explicitly by barcode rather than cbind()'d positionally -- the
+# two tables are independently read CSVs from different pipeline stages,
+# and nothing guarantees their row order stays identical if an earlier
+# step ever starts filtering/reordering spots. inner_join() also means a
+# barcode present in only one table is dropped rather than silently
+# shifting every row after it.
+mcx_meta <- mcx_meta %>% rownames_to_column("barcode")
+mcx_c2l_joined <- mcx_c2l %>% rownames_to_column("barcode")
+mcx_full <- inner_join(mcx_meta, mcx_c2l_joined, by = "barcode")
+message(paste0(nrow(mcx_full), " of ", nrow(mcx_meta), " mcx spots matched to C2L predictions"))
 
 sc_meta <- read.csv("data/06_c2l_object_prep/sc_spatial_cell_metadata.csv",
                     row.names = 1)
 
-sc_full <- cbind(sc_meta, sc_c2l)
+sc_meta <- sc_meta %>% rownames_to_column("barcode")
+sc_c2l_joined <- sc_c2l %>% rownames_to_column("barcode")
+sc_full <- inner_join(sc_meta, sc_c2l_joined, by = "barcode")
+message(paste0(nrow(sc_full), " of ", nrow(sc_meta), " sc spots matched to C2L predictions"))
 
 # Identify joint and separate cells for modeling strategy -----------------
 
@@ -182,23 +194,23 @@ for (i in seq_along(sc_unique_cells)){
            compartment = factor(compartment, levels = sort(unique(compartment))),
            group = factor(group, levels = c("Control", "sALS", "C9orf72")))
   
-  formula <- as.formula(paste0("log1p(q05_", mcx_unique_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample)"))
-  
+  formula <- as.formula(paste0("log1p(q05_", sc_unique_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample)"))
+
   # One module failing to converge (or erroring outright, e.g. a module
   # with near-constant scores in some compartment) shouldn't kill every
   # other module's fit.
   tryCatch({
-    
+
     fit[[j]] <- lme4::lmer(formula,
                            data = tab)
-    
+
     suppressMessages({
       jt <- joint_tests(fit[[j]])
       print(jt)
-      
+
       emm[[j]] <- emmeans(fit[[j]], pairwise ~ group | compartment)
     })
-    
+
     write.csv(as.data.frame(jt),
               file = paste0(results_out, sc_unique_cells[i], "_lmer_joint_tests.csv"),
               row.names = F)
