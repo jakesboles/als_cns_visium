@@ -1,9 +1,28 @@
 suppressMessages({
   library(tidyverse)
   library(lme4)
+  library(lmerTest)
   library(emmeans)
   library(multcomp)
 })
+
+# Fit with lmerTest::lmer() (below), not plain lme4::lmer() -- with
+# thousands of spots, emmeans::joint_tests() had no Satterthwaite/
+# Kenward-Roger df to draw on from a plain lme4 fit, so it fell back to
+# asymptotic (Wald) inference: df2 = Inf for every term, on every cell.
+# Partial eta-squared ((df1*F)/(df1*F+df2)) is mathematically guaranteed
+# to collapse to 0 whenever df2 = Inf, regardless of the true effect --
+# an earlier version of this analysis computed exactly that (uninformative
+# zeros everywhere), and the raw F/Chisq that emmeans substitutes in the
+# Inf-df2 case isn't usable as an effect size either, since it scales
+# directly with spot count rather than effect magnitude. lmerTest::lmer()
+# attaches a real Satterthwaite df approximation to the fit, which
+# emmeans picks up automatically, giving joint_tests() genuine finite df2
+# and making the eta-squared conversion below meaningful. Note: this
+# makes this script's df method inconsistent with
+# wgcna_consensus_analysis.R, which still fits with plain lme4::lmer() --
+# that script's module scores aren't bottlenecked on this same issue
+# (not revisited here; flag if parity ever matters).
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
@@ -104,7 +123,7 @@ for (i in seq_along(shared_cells)){
   # other module's fit.
   tryCatch({
     
-    fit[[i]] <- lme4::lmer(formula,
+    fit[[i]] <- lmerTest::lmer(formula,
                            data = tab)
     
     suppressMessages({
@@ -158,7 +177,7 @@ for (i in seq_along(mcx_unique_cells)){
   # other module's fit.
   tryCatch({
     
-    fit[[j]] <- lme4::lmer(formula,
+    fit[[j]] <- lmerTest::lmer(formula,
                            data = tab)
     
     suppressMessages({
@@ -212,7 +231,7 @@ for (i in seq_along(sc_unique_cells)){
   # other module's fit.
   tryCatch({
 
-    fit[[j]] <- lme4::lmer(formula,
+    fit[[j]] <- lmerTest::lmer(formula,
                            data = tab)
 
     suppressMessages({
@@ -252,8 +271,32 @@ write.csv(stats_df,
           file = paste0(results_out, "lmer_group_comparisons.csv"),
           row.names = F)
 
-joint_tests_df <- list_rbind(compact(joint_tests_list)) %>% 
-  dplyr::rename("term" = "model term")
+# eta_sq_partial is only meaningful because fit[[]] now comes from
+# lmerTest::lmer() (see header note) -- df2 is a real Satterthwaite
+# approximation here, not Inf, so (df1*F)/(df1*F+df2) reflects actual
+# effect magnitude rather than mathematically collapsing to 0. p_adj is
+# BH-corrected PER model term (across cells), not pooled across every
+# term -- group/compartment/group:compartment/the covariate are
+# different hypotheses, so correcting them together would be too
+# conservative.
+joint_tests_df <- list_rbind(compact(joint_tests_list)) %>%
+  dplyr::rename("term" = "model term") %>%
+  mutate(eta_sq_partial = (df1 * F.ratio) / (df1 * F.ratio + df2)) %>%
+  group_by(term) %>%
+  mutate(p_adj = p.adjust(p.value, method = "BH")) %>%
+  ungroup() %>%
+  mutate(sig = case_when(
+           p.value < 0.001 ~ "***",
+           p.value < 0.01  ~ "**",
+           p.value < 0.05  ~ "*",
+           TRUE ~ ""
+         ),
+         sig_adj = case_when(
+           p_adj < 0.001 ~ "***",
+           p_adj < 0.01  ~ "**",
+           p_adj < 0.05  ~ "*",
+           TRUE ~ ""
+         ))
 
 write.csv(joint_tests_df,
           file = paste0(results_out, "lmer_joint_tests_combined.csv"),
