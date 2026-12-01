@@ -116,9 +116,9 @@ for (i in seq_along(shared_cells)){
 
     jt_df <- as.data.frame(jt)
 
-    write.csv(jt_df,
-              file = paste0(results_out, shared_cells[i], "_lmer_joint_tests.csv"),
-              row.names = F)
+    # write.csv(jt_df,
+    #           file = paste0(results_out, shared_cells[i], "_lmer_joint_tests.csv"),
+    #           row.names = F)
 
     joint_tests_list[[i]] <- jt_df %>%
       mutate(cell = shared_cells[i])
@@ -170,9 +170,9 @@ for (i in seq_along(mcx_unique_cells)){
 
     jt_df <- as.data.frame(jt)
 
-    write.csv(jt_df,
-              file = paste0(results_out, mcx_unique_cells[i], "_lmer_joint_tests.csv"),
-              row.names = F)
+    # write.csv(jt_df,
+    #           file = paste0(results_out, mcx_unique_cells[i], "_lmer_joint_tests.csv"),
+    #           row.names = F)
 
     joint_tests_list[[j]] <- jt_df %>%
       mutate(cell = mcx_unique_cells[i])
@@ -224,9 +224,9 @@ for (i in seq_along(sc_unique_cells)){
 
     jt_df <- as.data.frame(jt)
 
-    write.csv(jt_df,
-              file = paste0(results_out, sc_unique_cells[i], "_lmer_joint_tests.csv"),
-              row.names = F)
+    # write.csv(jt_df,
+    #           file = paste0(results_out, sc_unique_cells[i], "_lmer_joint_tests.csv"),
+    #           row.names = F)
 
     joint_tests_list[[j]] <- jt_df %>%
       mutate(cell = sc_unique_cells[i])
@@ -252,45 +252,8 @@ write.csv(stats_df,
           file = paste0(results_out, "lmer_group_comparisons.csv"),
           row.names = F)
 
-# Combined cell x model-term table, for a heatmap -------------------------
-
-# One row per (cell, model term) -- model term is whatever joint_tests()
-# tested on that cell's fit (group, compartment, group:compartment, and
-# the log1p(total_estimated_cells_q05) covariate). A tissue-unique cell's
-# "compartment" only has 2 levels (that one tissue's GM/WM) instead of 4,
-# so its group:compartment term carries fewer df than a shared cell's --
-# expected, not a bug, just a different-shaped F-test for those rows.
-# Effect size is partial eta-squared, derived directly
-# from joint_tests()'s own F.ratio/df1/df2 (eta_sq = (df1*F)/(df1*F+df2))
-# rather than refitting anything -- the standard effect-size conversion
-# for an F-test on a possibly-multi-df term, which a single beta
-# coefficient can't represent for compartment (3+ levels). p_adj is a BH
-# correction applied PER model term (across all cells tested for that
-# term), not across the whole table -- group/compartment/group:compartment/
-# the covariate are different hypotheses, so correcting them together
-# would be too conservative; comment out p_adj/sig_adj below and use
-# sig instead if raw p-values are preferred for the heatmap asterisks.
-
-joint_tests_df <- list_rbind(compact(joint_tests_list))
-colnames(joint_tests_df)[colnames(joint_tests_df) == "model term"] <- "term"
-
-joint_tests_df <- joint_tests_df %>%
-  mutate(eta_sq_partial = (df1 * F.ratio) / (df1 * F.ratio + df2)) %>%
-  group_by(term) %>%
-  mutate(p_adj = p.adjust(p.value, method = "BH")) %>%
-  ungroup() %>%
-  mutate(sig = case_when(
-           p.value < 0.001 ~ "***",
-           p.value < 0.01  ~ "**",
-           p.value < 0.05  ~ "*",
-           TRUE ~ ""
-         ),
-         sig_adj = case_when(
-           p_adj < 0.001 ~ "***",
-           p_adj < 0.01  ~ "**",
-           p_adj < 0.05  ~ "*",
-           TRUE ~ ""
-         ))
+joint_tests_df <- list_rbind(compact(joint_tests_list)) %>% 
+  dplyr::rename("term" = "model term")
 
 write.csv(joint_tests_df,
           file = paste0(results_out, "lmer_joint_tests_combined.csv"),
