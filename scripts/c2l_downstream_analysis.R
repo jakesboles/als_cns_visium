@@ -23,6 +23,22 @@ suppressMessages({
 # wgcna_consensus_analysis.R, which still fits with plain lme4::lmer() --
 # that script's module scores aren't bottlenecked on this same issue
 # (not revisited here; flag if parity ever matters).
+#
+# df2 was STILL Inf even after the lmerTest switch above -- root cause,
+# confirmed directly against emmeans's own source (cloned rvlenth/emmeans):
+# emm_basis.merMod() (R/helpers.R) checks the model's observation count
+# against a hard-coded emm_options() default, `lmerTest.limit = 3000`,
+# and silently falls back to asymptotic (df2 = Inf) whenever N exceeds
+# it -- independent of which lmer() built the fit. With thousands of
+# spots per model here, every single fit was tripping that guard. It
+# even prints a diagnostic message explaining this, but that message
+# was swallowed by the suppressMessages() already wrapping the
+# joint_tests()/emmeans() calls below. Raising the limit here actually
+# runs Satterthwaite -- per the user, tried interactively once already
+# and runtime scaled prohibitively, hence jobs/c2l_downstream_analysis.sh
+# (250GB/2 days, unmeasured starting point -- check `seff <jobid>` and
+# adjust) rather than an interactive run.
+emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
