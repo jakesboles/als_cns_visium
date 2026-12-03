@@ -6,10 +6,22 @@ library(ggplot2)
 library(reshape2)
 library(paletteer)
 library(ggbeeswarm)
+library(ggrastr)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
+source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
+
+plots_dir0 <- "figures/"
+
 results_dir <- "results/deseq2_by_compartment"
+
+# Stacked bars of DEGs by region ------------------------------------------
+
+plots_dir <- paste0(plots_dir0, "figure3/")
+dir.create(plots_dir,
+           showWarnings = F,
+           recursive = T)
 
 get_degs <- function(df,
                      pval_cutoff,
@@ -73,36 +85,38 @@ df %>%
   mutate(total = as.numeric(total),
          value = as.numeric(value)) %>%
   arrange(desc(total)) %>% 
-  mutate(region = fct_inorder(region)) %>% 
+  mutate(region = fct_inorder(region)) %>%
   mutate(name = factor(name, 
                        levels = c("sals_only", "c9_only", "shared"),
-                       labels = c("sALS only", "C9-ALS only", "Shared"))) %>%
+                       labels = c("sALS", "C9orf72-ALS", "Shared"))) %>%
   ggplot(aes(x = region,
              y = value)) +
-  geom_bar(aes(fill = name),
-           stat = "identity",
-           color = "black",
-           linewidth = 0.4) + 
+  ggrastr::rasterize(
+    geom_bar(aes(fill = name),
+             stat = "identity",
+             color = "black",
+             linewidth = 0.25),
+    dpi = 600) + 
   scale_fill_manual(values = c("#0CAA00", "#CC00FF", "darkslategrey")) +
   scale_y_continuous(expand = c(0, 0)) +
   scale_x_discrete(
     labels = function(x) str_replace_all(x, "_", " ") %>% str_to_upper()
   ) +
+  guides(fill = guide_legend(direction = "vertical",
+                             override.aes = list(color = NA))) +
   ylab("# DEGs") + 
   labs(fill = "DEGs versus\ncontrol in:") +
-  theme_linedraw(base_size = 16) +
+  ggtitle("DEGs by compartment") +
+  theme_linedraw() +
+  theme_als_project(title_size = 7) + 
+  rotate_x_text(90) + 
   theme(axis.title.x = element_blank(),
-        # axis.title.y = element_text(face = "bold"),
-        axis.text = element_text(color = "black", size = 14),
-        # axis.text.x = element_text(angle = , hjust = 1, vjust = 1),
-        # axis.ticks.y = element_blank(),
-        axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
-        plot.title = element_text(size = 20, hjust = 0.5),
-        strip.background = element_rect(fill = "white", color = "black"),
-        strip.text = element_text(face = "bold", size = 20, color = "black"))
-ggsave(filename = paste0(results_dir, "/degs_stacked_bars.png"),
-       units = "in", dpi = 600,
-       height = 5, width = 4)
+        legend.box.spacing = unit(0.01, "cm"),
+        legend.text = element_text(margin = margin(r = 0.1, unit = "cm")),
+        legend.title = element_text(margin = margin(b = 0.05, unit = "cm")))
+save_figure(last_plot(),
+            filename = paste0(plots_dir, "deseq2_bars_by_compartment.pdf"),
+            height = 1.75, width = 2.2)
 
 # Fold-change scatter between any two DESeq2 comparisons --------------------
 # Modeled on als_cns_scrnaseq/r_scripts/deseq_viz2.R's plot_fc_scatter() --
@@ -171,9 +185,11 @@ plot_fc_scatter <- function(compartment_1, contrast_1, compartment_2, contrast_2
     labs(x = paste0("log2FC (", label_1, ")"),
         y = paste0("log2FC (", label_2, ")"),
         color = "Significant in") +
-    theme_linedraw(base_size = 12) +
+    theme_linedraw() +
+    theme_als_project(title_size = 7) +
     theme(axis.text = element_text(color = "black"),
-          plot.title = element_text(hjust = 0.5))
+          legend.box.spacing = unit(0.1, "cm"),
+          legend.title = element_text(margin = margin(b = 0.05, unit = "cm")))
 }
 
 plot_fc_scatter("mcx_wm", "C9orf72_vs_Control", "sc_wm", "C9orf72_vs_Control",
@@ -184,6 +200,12 @@ plot_fc_scatter("mcx_wm", "C9orf72_vs_Control", "sc_wm", "C9orf72_vs_Control",
 ggsave(filename = paste0(results_dir, "/wm_c9_br_vs_sc_multivolcano.png"),
        units = "in", dpi = 600,
        height = 5, width = 6)
+
+plot_fc_scatter("mcx_wm", "sALS_vs_Control", "mcx_gm", "sALS_vs_Control",
+                label_1 = "White matter", label_2 = "Gray matter",
+                label_n = 30) + 
+  scale_color_manual(values = c("darkgreen", "gold3", "#0073C2")) + 
+  ggtitle("MCX DEGs in sALS vs controls")
 
 # Returns the ggplot object rather than saving it -- the specific pair of
 # comparisons (and label_n) varies by call, so there's no single sensible
@@ -265,51 +287,75 @@ for (i in seq_along(list)){
     dplyr::rename(!!sym(col) := "x")
 }
 
-png(file = paste0(results_dir, "/degs_upset.png"),
-    height = 7, width = 12,
-    units = "in", res = 600)
+pdf(file = paste0(plots_dir, "regional_degs_upset.pdf"),
+    height = 1.75, width = 2.5)
 
 upset(intersect_df, list_names,
-     set_sizes = F,
-     stripes = "white",
-     wrap = T,
-     encode_sets = F,
-     height_ratio = 0.9,
+      set_sizes = F,
+      min_size = 15,
+      keep_empty_groups = F,
+      stripes = "white",
+      wrap = T,
+      encode_sets = F,
+      height_ratio = 0.9,
      labeller = ggplot2::as_labeller(c(
-       "sALS_mcx_gm" = "sALS\nMotor cortex GM",
-       "C9-ALS_mcx_gm" = "C9orf72-ALS\nMotor cortex GM",
-       "sALS_mcx_wm" = "sALS\nMotor cortex WM",
-       "C9-ALS_mcx_wm" = "C9orf72-ALS\nMotor cortex WM",
-       "sALS_sc_gm" = "sALS\nSpinal cord GM",
-       "C9-ALS_sc_gm" = "C9orf72-ALS\nSpinal cord GM",
-       "sALS_sc_wm" = "sALS\nSpinal cord WM",
-       "C9-ALS_sc_wm" = "C9orf72-ALS\nSpinal cord WM"
+       "sALS_mcx_gm" = "sALS MCX GM",
+       "C9-ALS_mcx_gm" = "C9orf72-ALS MCX GM",
+       "sALS_mcx_wm" = "sALS MCX WM",
+       "C9-ALS_mcx_wm" = "C9orf72-ALS MCX WM",
+       "sALS_sc_gm" = "sALS SC GM",
+       "C9-ALS_sc_gm" = "C9orf72-ALS SC GM",
+       "sALS_sc_wm" = "sALS SC WM",
+       "C9-ALS_sc_wm" = "C9orf72-ALS SC WM"
      )),
      matrix = (intersection_matrix(
-       geom = geom_point(shape = 19, size = 5),
-       segment = geom_segment(linewidth = 1.5),
+       geom = geom_point(shape = 19, size = 1),
+       segment = geom_segment(linewidth = 0.5),
        outline_color = list(active = "white", inactive = "white")
      )),
      base_annotations = list(
-       'Intersection size' = intersection_size(text = list(size = 0)) +
+       'Intersection size' = intersection_size(text = list(size = 0),
+                                               width = 0.75) +
          scale_y_continuous(expand = c(0, 0)) +
          ylab("# DEGs")
      ),
+     queries = list(
+       upset_query(intersect = c("C9-ALS_mcx_wm", "sALS_mcx_wm"),
+                   color = "#5E87B0", fill = "#5E87B0"),
+                   # only_components = "intersections_matrix"),
+       upset_query(intersect = c("C9-ALS_mcx_gm", "sALS_mcx_gm"),
+                   color = "#8A4A22", fill = "#8A4A22"),
+                   # only_components = "intersections_matrix"),
+       upset_query(intersect = c("C9-ALS_mcx_wm", "C9-ALS_sc_wm"),
+                   color = "#93BDE6", fill = "#93BDE6")
+                   # only_components = "intersections_matrix")
+       # upset_query(intersect = c("sALS_mcx_wm", "sALS_sc_wm"),
+                   # color = "#93BDE6", fill = "#93BDE6"),
+       # upset_query(intersect = c("sALS_mcx_wm", "sALS_sc_wm", "C9-ALS_mcx_wm"),
+                   # color = "#93BDE6", fill = "#93BDE6")
+       # upset_query(intersect = c("sALS_mcx_wm", "sALS_mcx_gm", "C9-ALS_mcx_wm", "C9-ALS_mcx_gm"),
+                   # color = "#0073C2", fill = "#0073C2")
+     ),
      theme = upset_modify_themes(
        list(
-         'Intersection size' = theme(axis.text = element_text(color = "black", size = 16),
-                                     axis.title = element_text(size = 20),
-                                     axis.ticks.y = element_line(),
-                                     panel.border = element_rect(color = "black", fill = "transparent"),
-                                     panel.grid = element_line(color = "gray70")),
-         'intersections_matrix' = theme(axis.text = element_text(color = "black", size = 16),
-                                        axis.title = element_blank())
+         'Intersection size' = theme_linedraw() + theme_als_project() +
+           theme(panel.border = element_rect(color = "black", fill = "transparent"),
+                 axis.title.x = element_blank(),
+                 axis.text.x = element_blank(),
+                 axis.ticks.x = element_blank(),
+                 plot.margin = margin(t = 0, r = 0, b = 1, l = 0, unit = "pt")),
+         'intersections_matrix' = theme_als_project() +
+           theme(axis.text = element_text(color = "black"),
+                 axis.title.x = element_blank(),
+                 axis.title.y = element_blank(),
+                 panel.border = element_rect(color = "black", fill = "transparent"),
+                 plot.margin = margin(t = 1, r = 0, b = 0, l = 0, unit = "pt"))
        )
      )
 ) +
-  ggtitle("DEGs by compartment and contrast") +
-  theme(plot.title = element_text(hjust = 0.5, size = 20, face = "plain"))
-
+  ggtitle("Regional DEG overlap") +
+  theme_als_project(title_size = 7) + 
+  theme(plot.title = element_text(margin = margin(b = -0.5)))
 dev.off()
 
 # GSEA plots --------------------------------------------------------------
