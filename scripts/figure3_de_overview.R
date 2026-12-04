@@ -94,8 +94,7 @@ df %>%
   ggrastr::rasterize(
     geom_bar(aes(fill = name),
              stat = "identity",
-             color = "black",
-             linewidth = 0.25),
+             linewidth = 0),
     dpi = 600) + 
   scale_fill_manual(values = c("#0CAA00", "#CC00FF", "darkslategrey")) +
   scale_y_continuous(expand = c(0, 0)) +
@@ -113,7 +112,8 @@ df %>%
   theme(axis.title.x = element_blank(),
         legend.box.spacing = unit(0.01, "cm"),
         legend.text = element_text(margin = margin(r = 0.1, unit = "cm")),
-        legend.title = element_text(margin = margin(b = 0.05, unit = "cm")))
+        legend.title = element_text(margin = margin(b = 0.05, unit = "cm")),
+        plot.margin = margin(0, 0, 0, 0))
 save_figure(last_plot(),
             filename = paste0(plots_dir, "deseq2_bars_by_compartment.pdf"),
             height = 1.75, width = 2.2)
@@ -321,10 +321,10 @@ upset(intersect_df, list_names,
      ),
      queries = list(
        upset_query(intersect = c("C9-ALS_mcx_wm", "sALS_mcx_wm"),
-                   color = "#5E87B0", fill = "#5E87B0"),
+                   color = "#93BDE6", fill = "#93BDE6"),
                    # only_components = "intersections_matrix"),
        upset_query(intersect = c("C9-ALS_mcx_gm", "sALS_mcx_gm"),
-                   color = "#8A4A22", fill = "#8A4A22"),
+                   color = "#B5652E", fill = "#B5652E"),
                    # only_components = "intersections_matrix"),
        upset_query(intersect = c("C9-ALS_mcx_wm", "C9-ALS_sc_wm"),
                    color = "#93BDE6", fill = "#93BDE6")
@@ -343,6 +343,7 @@ upset(intersect_df, list_names,
                  axis.title.x = element_blank(),
                  axis.text.x = element_blank(),
                  axis.ticks.x = element_blank(),
+                 panel.grid = element_blank(),
                  plot.margin = margin(t = 0, r = 0, b = 1, l = 0, unit = "pt")),
          'intersections_matrix' = theme_als_project() +
            theme(axis.text = element_text(color = "black"),
@@ -355,7 +356,8 @@ upset(intersect_df, list_names,
 ) +
   ggtitle("Regional DEG overlap") +
   theme_als_project(title_size = 7) + 
-  theme(plot.title = element_text(margin = margin(b = -0.5)))
+  theme(plot.title = element_text(margin = margin(b = -0.5)),
+        plot.margin = margin(0, 0, 0, 0))
 dev.off()
 
 # GSEA plots --------------------------------------------------------------
