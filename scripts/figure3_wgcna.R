@@ -42,7 +42,7 @@ for (i in seq_along(mois)){
     scale_x_continuous(expand = c(0, 0),
                        n.breaks = 4) + 
     labs(x = "kME") +
-    ggtitle(paste0("Top gene members")) +
+    ggtitle(paste0("ALS spatial module ", i)) +
     theme_linedraw() + 
     theme_als_project(title_size = 7) +
     theme(axis.title.y = element_blank(),
@@ -103,7 +103,16 @@ SpatialFeaturePlot(obj,
                    image.alpha = 0,
                    pt.size = 5,
                    ncol = 2,
-                   keep.scale = "all") 
+                   keep.scale = "all") +
+  plot_layout(guides = "collect") &
+  ggtitle(NULL) &
+  guides(fill = guide_colorbar(direction = "vertical")) & 
+  theme(legend.title = element_blank(),
+        legend.text = element_blank(),
+        legend.ticks = element_blank()) 
+save_figure(last_plot(),
+            filename = paste0(plots_dir, "wgcna_module", i, "_spatial_feature.pdf"),
+            height = 2, width = 3)
 
 # Expression plots ---------------------------------------------------
 
@@ -122,58 +131,6 @@ pb <- scores %>%
   group_by(sample, group, compartment) %>%
   mutate(across(where(is.numeric), median)) %>%
   distinct(sample, compartment, .keep_all = T)
-
-p1 <- pb %>%
-  ggplot(aes(x = group,
-             y = !!sym(paste0(mois[i], "_UCell_kNN")))) + 
-  geom_quasirandom(aes(color = group),
-                   shape = 16,
-                   size = 1,
-                   alpha = 0.7) + 
-  stat_summary(fun = mean,
-               geom = "crossbar",
-               linewidth = 0.1) +
-  stat_summary(fun.data = mean_se,
-               geom = "errorbar",
-               linewidth = 0.12,
-               width = 0.6) +
-  facet_wrap(. ~ compartment,
-             nrow = 1) + 
-  scale_color_manual(values = c("#b8b0a8", "#0CAA00", "#CC00FF")) + 
-  # labs(y = paste0(str_to_title(mois[i]), " module score")) +
-  theme_linedraw() +
-  theme_als_project() +
-  theme(axis.title.x = element_blank(),
-        legend.title = element_blank(),
-        legend.position = "none",
-        axis.text.x = element_blank(),
-        axis.ticks.x = element_blank())
-
-p2 <- scores %>% 
-  ggplot(aes(x = group,
-             y = !!sym(paste0(mois[i], "_UCell_kNN")))) + 
-  geom_violin(aes(fill = group),
-              linewidth = 0.25) + 
-  facet_wrap(. ~ tissue,
-             nrow = 1) + 
-  scale_fill_manual(values = c("#b8b0a8", "#0CAA00", "#CC00FF")) + 
-  # labs(y = paste0(str_to_title(mois[i]), " module score")) +
-  theme_linedraw() +
-  theme_als_project() +
-  rotate_x_text(45) +
-  theme(axis.title.x = element_blank(),
-        legend.title = element_blank(),
-        legend.position = "none",
-        axis.ticks.x = element_blank(),
-        strip.text = element_blank())
-
-p1 + p2 + 
-  plot_layout(ncol = 1) &
-  theme(panel.spacing = unit(0, "pt"),
-        plot.margin = margin(t = 0, b =))
-save_figure(last_plot(),
-            filename = paste0(plots_dir, "wgcna_module", i, "_expression_patch.pdf"),
-            height = 2, width = 1.5)
 
 for (i in seq_along(mois)){
   p <- ggplot(data = scores,
@@ -197,7 +154,8 @@ for (i in seq_along(mois)){
                      size = 1,
                      alpha = 0.6,
                      show.legend = F) + 
-    facet_grid(region ~ tissue) +
+    facet_wrap(. ~ compartment, 
+               nrow = 1) +
     geom_pwc(data = pb, 
              method = "tukey_hsd",
              hide.ns = T,
@@ -210,7 +168,7 @@ for (i in seq_along(mois)){
     scale_color_manual(values = c("#514E4C", "#065500", "#660080")) +
     scale_y_log10() +
     labs(y = "Module score") + 
-    ggtitle(paste0("Module ", i, " expression")) +
+    ggtitle(paste0("Spatial module ", i, " expression")) +
     theme_linedraw() + 
     theme_als_project(title_size = 7) +
     rotate_x_text(45) +
@@ -224,6 +182,6 @@ for (i in seq_along(mois)){
           plot.title = element_text(margin = margin(b = 1, "cm")))
   save_figure(p,
               filename = paste0(plots_dir, "wgcna_module", i, "_expression.pdf"),
-              height = 2, width = 1.5)
+              height = 2, width = 3)
 }
 
