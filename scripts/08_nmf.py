@@ -1,20 +1,19 @@
 # NMF-style co-location analysis (Cell2Location's downstream
 # ArchetypalAnalysis model, run via run_colocation()) on 07b_c2l.py's
 # per-spot cell-type abundance estimates: finds "archetypal" tissue zones
-# -- spatially coherent combinations of co-located cell types -- run
-# separately per tissue AND per anatomical compartment (gray vs. white
-# matter), since these are expected to have genuinely different cell-type
-# compositions and shouldn't be pooled into one factorization.
+# -- spatially coherent combinations of co-located cell types.
 #
-# There are 6 (tissue, region) combos: mcx GM, mcx WM, sc GM, sc WM, plus
-# two whole-tissue combos (mcx GM+WM together, sc GM+WM together) added
-# per explicit user request, so the archetypal factorization can also be
-# compared against one run per tissue that doesn't split gray/white
-# matter apart at all. A "whole" combo still excludes Meninges/Nerve
-# bundle spots (region %in% c("GM","WM")), matching what the 4 original
-# combos always excluded too -- the only difference from the original 4
-# is whether GM and WM are pooled into one factorization or kept
-# separate, not which spots are eligible in the first place.
+# There are 2 combos: mcx whole, sc whole -- one archetype factorization
+# per tissue, NOT split by anatomical compartment (gray vs. white
+# matter). This used to also run 4 additional per-compartment combos
+# (mcx GM, mcx WM, sc GM, sc WM) alongside these 2 whole-tissue ones;
+# those 4 were DROPPED entirely, per explicit user request, specifically
+# to cut the task count once the n_fact axis below was also parallelized
+# (6 combos x 21 n_fact values was 126 tasks; 2 combos x 21 is 42). A
+# "whole" combo still excludes Meninges/Nerve bundle spots
+# (region %in% c("GM","WM")), matching what the dropped per-compartment
+# combos always excluded too -- the only thing "whole" ever meant is
+# "don't split GM/WM apart", not a different spot-eligibility filter.
 #
 # REDESIGNED, per explicit user request, to parallelize much more
 # aggressively: this used to run as a 6-task SLURM array, one task per
@@ -27,15 +26,17 @@
 # moving to the next. With each n_fact's own training+stability-eval+
 # posterior-sampling costing roughly an hour or two per the user, a
 # 15-value sequential sweep inside one task took days, not hours.
-# Now runs as a flattened 126-task SLURM array (jobs/08_nmf.sh): one
-# task per (combo, n_fact) pair, 6 combos x 21 n_fact values (5 through
-# 25 inclusive, widened from 5-19 per explicit user request). Each task
-# calls run_colocation() with a single-element train_args['n_fact']
-# list, so it trains/evaluates/saves exactly one archetype model (still
-# with the same 5 training restarts per model as before -- that part of
-# train_args is unchanged) and exits -- the unit of SLURM parallelism is
-# now one archetype model, not one combo's whole sweep. All 126 tasks
-# are fully independent.
+# Now runs as a flattened 42-task SLURM array (jobs/08_nmf.sh): one
+# task per (combo, n_fact) pair, 2 combos x 21 n_fact values (5 through
+# 25 inclusive, widened from 5-19 per explicit user request) -- 2, not
+# 6, combos because the 4 per-compartment combos were dropped in the
+# same request that cut this down to whole-tissue-only (see above).
+# Each task calls run_colocation() with a single-element
+# train_args['n_fact'] list, so it trains/evaluates/saves exactly one
+# archetype model (still with the same 5 training restarts per model as
+# before -- that part of train_args is unchanged) and exits -- the unit
+# of SLURM parallelism is now one archetype model, not one combo's whole
+# sweep. All 42 tasks are fully independent.
 #
 # This redesign introduced two new correctness issues, both fixed below
 # (not present under the old one-task-per-combo design, since only one
@@ -323,12 +324,14 @@ class _ArchetypalAnalysisCompat(_ArchetypalAnalysis):
 # confirmed with the user, see header note above.
 LABEL_SET = "microglia_subtypes"
 
-# (tissue, region) combos -- "mcx"/"sc" tissue codes and "GM"/"WM" region
-# codes match 04_spot_annotation.R's own `region` column values exactly.
-# "whole" isn't a real `region` value -- it's this script's own label for
-# "don't split GM/WM apart", handled specially in the filter step below.
+# (tissue, region) combos -- "mcx"/"sc" tissue codes match
+# 04_spot_annotation.R's own tissue values. "whole" isn't a real
+# `region` value -- it's this script's own label for "don't split
+# GM/WM apart", handled specially in the filter step below. The 4
+# per-compartment combos (mcx/sc x GM/WM) that used to sit alongside
+# these 2 were dropped entirely per explicit user request -- see header
+# note above.
 COMBOS = [
-    ("mcx", "GM"), ("mcx", "WM"), ("sc", "GM"), ("sc", "WM"),
     ("mcx", "whole"), ("sc", "whole"),
 ]
 

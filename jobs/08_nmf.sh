@@ -2,7 +2,7 @@
 #SBATCH --account b1169
 #SBATCH --partition b1169
 #SBATCH --job-name 08_nmf
-#SBATCH --array=1-126
+#SBATCH --array=1-42
 #SBATCH --nodes 1
 #SBATCH --ntasks-per-node 1
 #SBATCH --mem 64GB
@@ -10,18 +10,22 @@
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%A_%a.log
 #SBATCH --verbose
 
-# --array matches scripts/08_nmf.py's own flattened TASKS list: 6
-# (tissue, region) combos -- mcx/sc GM, mcx/sc WM, plus two whole-tissue
-# combos (GM+WM pooled, not split), added per explicit user request --
-# x 21 n_fact values (5 through 25 inclusive, widened from 5-19 per
-# explicit user request), combo-major, 6*21 = 126 tasks total. No GPU
-# requested: ArchetypalAnalysis (py_pcha) is a CPU-only (numpy)
-# algorithm, same as 07a/07b (also CPU now, not GPU-trained -- see that
-# pair's own job scripts/CLAUDE.md section).
+# --array matches scripts/08_nmf.py's own flattened TASKS list: 2
+# combos (mcx whole, sc whole -- one archetype factorization per
+# tissue, NOT split by anatomical compartment) x 21 n_fact values (5
+# through 25 inclusive, widened from 5-19 per explicit user request),
+# combo-major, 2*21 = 42 tasks total. This used to be 6 combos (the 4
+# per-compartment combos -- mcx/sc GM, mcx/sc WM -- sat alongside these
+# same 2 whole-tissue ones) = 126 tasks; those 4 were DROPPED entirely,
+# per explicit user request, specifically to cut the task count once
+# the n_fact axis below was also parallelized. No GPU requested:
+# ArchetypalAnalysis (py_pcha) is a CPU-only (numpy) algorithm, same as
+# 07a/07b (also CPU now, not GPU-trained -- see that pair's own job
+# scripts/CLAUDE.md section).
 #
 # REDESIGNED, per explicit user request, from a 6-task array (one task
 # per combo, each one internally looping over n_fact = 5..19
-# sequentially, taking days for the larger combos) to this 126-task
+# sequentially, taking days for the larger combos) to this 42-task
 # array (one task per (combo, n_fact) pair, each training/evaluating/
 # saving exactly one archetype model). --mem/--time dropped accordingly
 # -- the old 500GB/48:00:00 was sized (unmeasured) for up to 15 trained
@@ -40,12 +44,12 @@
 # (reads that step's saved adata_vis_after.h5ad) -- e.g.:
 #   id2=$(sbatch --parsable jobs/07b_c2l.sh)
 #   sbatch --dependency=afterok:$id2 jobs/08_nmf.sh
-# (afterok here, not aftercorr: with TASKS built combo-major (21
-# contiguous n_fact tasks per combo, in COMBOS order -- mcx GM, mcx WM,
-# sc GM, sc WM, mcx whole, sc whole), mcx tasks are array indices 1-42
-# and 85-105, and sc tasks are 43-84 and 106-126 -- not a clean 1:1
-# index match, so wait on the whole 07b array instead of trying to line
-# up individual indices.)
+# With only 2 combos now, TASKS' combo-major ordering gives a clean
+# split: mcx tasks are array indices 1-21, sc tasks are 22-42 -- still
+# submitted with --dependency=afterok (not aftercorr) against 07b's
+# whole array regardless, since 07b's own array isn't indexed the same
+# way (2 tissues x 2 label sets = 4 tasks, not aligned with this job's
+# own indexing).
 
 module purge
 module load python-miniconda3/4.10.3

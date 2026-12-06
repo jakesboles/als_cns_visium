@@ -1,21 +1,22 @@
 # Follow-up to 08_nmf.py: summarizes three diagnostics across the
-# n_fact=5-25 sweep for each of the 6 (tissue, region) combos, so a
-# "best" n_fact -- highest variance explained, without near-duplicate
-# ("redundant") archetypes, while still training stably across restarts
-# -- can be chosen by inspection rather than baked into an automated
-# cutoff here. Per explicit user request, and matching this repo's
-# established "give the raw numbers, don't bake in a threshold"
-# philosophy (see 07c_c2l_spot_metadata.py's own enrichment-threshold
-# decision) -- this writes one combined metrics table plus one
-# elbow-style comparison plot per combo, and stops there; no automated
-# single-n_fact pick.
+# n_fact=5-25 sweep for each of the 2 (tissue, region) combos (mcx
+# whole, sc whole -- 08_nmf.py no longer runs per-compartment combos at
+# all, see that script's own header for why), so a "best" n_fact --
+# highest variance explained, without near-duplicate ("redundant")
+# archetypes, while still training stably across restarts -- can be
+# chosen by inspection rather than baked into an automated cutoff here.
+# Per explicit user request, and matching this repo's established
+# "give the raw numbers, don't bake in a threshold" philosophy (see
+# 07c_c2l_spot_metadata.py's own enrichment-threshold decision) -- this
+# writes one combined metrics table plus one elbow-style comparison
+# plot per combo, and stops there; no automated single-n_fact pick.
 #
 # Reads each (combo, n_fact) task's already-pickled
 # data/08_nmf/{combo}_n_fact{n}_nmf_res.pkl (08_nmf.py's own final
 # save) -- no retraining, no GPU/heavy compute, just loading already-
 # fit models and computing cheap derived summaries from their already-
 # fit parameters. Not a SLURM array (see jobs/08_nmf_model_selection.sh)
-# -- 126 total (combo, n_fact) pickles to load, each a modest-sized
+# -- 42 total (combo, n_fact) pickles to load, each a modest-sized
 # trained model object (location_factors: n_obs x n_fact, cell_type_
 # factors: n_var x n_fact), cheap enough to loop over in one process --
 # matches 07c_c2l_spot_metadata.py's own "not a SLURM array -- cheap
@@ -84,7 +85,6 @@ class _ArchetypalAnalysisCompat(_ArchetypalAnalysis):
 # (not imported) since 08_nmf.py is a script, not an importable module;
 # if that grid ever changes, update both files.
 COMBOS = [
-    ("mcx", "GM"), ("mcx", "WM"), ("sc", "GM"), ("sc", "WM"),
     ("mcx", "whole"), ("sc", "whole"),
 ]
 N_FACT_VALUES = list(range(5, 26))
