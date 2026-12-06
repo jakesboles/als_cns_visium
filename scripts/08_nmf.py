@@ -6,16 +6,79 @@
 # matter), since these are expected to have genuinely different cell-type
 # compositions and shouldn't be pooled into one factorization.
 #
-# Runs as a 6-task SLURM array (jobs/08_nmf.sh): mcx GM, mcx WM, sc GM,
-# sc WM, plus two whole-tissue combos (mcx GM+WM together, sc GM+WM
-# together) added per explicit user request, so the archetypal
-# factorization can also be compared against one run per tissue that
-# doesn't split gray/white matter apart at all. All 6 are independent
-# and run in parallel. A "whole" combo still excludes Meninges/Nerve
+# There are 6 (tissue, region) combos: mcx GM, mcx WM, sc GM, sc WM, plus
+# two whole-tissue combos (mcx GM+WM together, sc GM+WM together) added
+# per explicit user request, so the archetypal factorization can also be
+# compared against one run per tissue that doesn't split gray/white
+# matter apart at all. A "whole" combo still excludes Meninges/Nerve
 # bundle spots (region %in% c("GM","WM")), matching what the 4 original
 # combos always excluded too -- the only difference from the original 4
 # is whether GM and WM are pooled into one factorization or kept
 # separate, not which spots are eligible in the first place.
+#
+# REDESIGNED, per explicit user request, to parallelize much more
+# aggressively: this used to run as a 6-task SLURM array, one task per
+# combo, with EACH task internally looping over n_fact = 5..19 (15
+# values) SEQUENTIALLY inside one call to run_colocation() --
+# run_colocation() itself iterates `for n_fact in train_args["n_fact"]:`
+# (confirmed directly against the pinned cell2location==0.1.4 source,
+# cell2location/run_colocation.py), training/evaluating/saving each
+# n_fact value's model one after another in the same process before
+# moving to the next. With each n_fact's own training+stability-eval+
+# posterior-sampling costing roughly an hour or two per the user, a
+# 15-value sequential sweep inside one task took days, not hours.
+# Now runs as a flattened 126-task SLURM array (jobs/08_nmf.sh): one
+# task per (combo, n_fact) pair, 6 combos x 21 n_fact values (5 through
+# 25 inclusive, widened from 5-19 per explicit user request). Each task
+# calls run_colocation() with a single-element train_args['n_fact']
+# list, so it trains/evaluates/saves exactly one archetype model (still
+# with the same 5 training restarts per model as before -- that part of
+# train_args is unchanged) and exits -- the unit of SLURM parallelism is
+# now one archetype model, not one combo's whole sweep. All 126 tasks
+# are fully independent.
+#
+# This redesign introduced two new correctness issues, both fixed below
+# (not present under the old one-task-per-combo design, since only one
+# task ever called run_colocation() for a given combo there):
+# 1. Output-filename collision: this script's own two final save calls
+#    used to be named only by combo (`{combo}_AfterNMF.h5ad`,
+#    `{combo}_nmf_res.pkl`), which was fine when one task owned a
+#    combo's entire sweep and wrote them once at the end. With 21
+#    separate n_fact tasks now sharing a combo, they would all write to
+#    the exact same two filenames, each one clobbering whichever task
+#    finished writing last -- silently losing 20 of 21 n_fact values'
+#    results. Fixed by keying both filenames on n_fact too (see the
+#    final save calls below).
+# 2. Output-directory creation race: run_colocation() builds its own
+#    per-combo results subdirectory tree (<results_folder>/<path_name>/
+#    {stability_plots,predictive_accuracy,factor_markers,
+#    location_factors_mean,cell_type_fractions_mean,
+#    cell_type_fractions_heatmap,models,anndata}/, where path_name is
+#    built from the model class name + n_obs + n_var -- NOT n_fact, so
+#    it's identical across every n_fact task for the same combo) using
+#    plain `if not os.path.exists(path): os.makedirs(...)` /
+#    `if not os.path.exists(path): mkdir(path)` guards -- confirmed
+#    directly against cell2location/run_colocation.py that neither call
+#    passes exist_ok=True. With up to 21 tasks per combo now racing to
+#    create those same not-yet-existing directories at (near) the same
+#    moment, this is a real, not hypothetical, FileExistsError. Fixed by
+#    pre-creating that exact directory tree ourselves, before calling
+#    run_colocation(), using exist_ok=True (which IS safe under
+#    concurrent callers -- it's a try/except around the actual mkdir
+#    syscall, not a check-then-act race) -- see the pre-creation block
+#    below, right before the run_colocation() call.
+#
+# Real, acknowledged storage-cost tradeoff of this redesign, not fixed
+# here: adata_vis.write_h5ad() below now runs once per (combo, n_fact)
+# task rather than once per combo, so the same base AnnData (X, all of
+# the original obsm tables) is now written out redundantly up to 21x per
+# combo -- the only thing that actually differs between those 21 files
+# is the one `.obs` annotation column and `.uns[f'mod_coloc_n_fact{n}']`
+# slot run_colocation() adds for that specific n_fact. Left as-is for
+# now since getting the parallelization and output-collision/race fixes
+# right matters more than this storage overhead, but worth revisiting
+# (e.g. only saving the slim per-n_fact annotation/.uns slot instead of
+# the whole AnnData) if disk usage on the cluster becomes a problem.
 #
 # Cleaned up from a colleague's stale draft (hardcoded to motor
 # cortex/white matter only, with a commented-out alternative
@@ -269,21 +332,34 @@ COMBOS = [
     ("mcx", "whole"), ("sc", "whole"),
 ]
 
+# n_fact sweep -- widened from 5-19 (15 values) to 5-25 (21 values) per
+# explicit user request. See header note above: each value is now its
+# own SLURM array task rather than one more iteration of an internal
+# sequential loop.
+N_FACT_VALUES = list(range(5, 26))
+
+# One task per (combo, n_fact) pair -- combo-major ordering (all of one
+# combo's n_fact values are contiguous array indices) purely for
+# readable log/job-name grouping; has no effect on correctness, since
+# every task is fully independent and reads/writes nothing any other
+# task does.
+TASKS = [(tissue, region, n_fact) for (tissue, region) in COMBOS for n_fact in N_FACT_VALUES]
+
 task_id_str = os.environ.get("SLURM_ARRAY_TASK_ID")
 if task_id_str is None:
     sys.exit("SLURM_ARRAY_TASK_ID is not set -- this script is meant to run "
               "as a SLURM job array (see jobs/08_nmf.sh), one task per "
-              "(tissue, region) combo in COMBOS, not as a standalone "
-              "invocation.")
+              "(tissue, region, n_fact) combination in TASKS, not as a "
+              "standalone invocation.")
 task_id = int(task_id_str)
-if task_id < 1 or task_id > len(COMBOS):
+if task_id < 1 or task_id > len(TASKS):
     sys.exit(f"SLURM_ARRAY_TASK_ID ({task_id}) is out of range for "
-             f"{len(COMBOS)} combos -- check the --array range in "
+             f"{len(TASKS)} tasks -- check the --array range in "
              f"jobs/08_nmf.sh.")
-tissue, region = COMBOS[task_id - 1]
+tissue, region, n_fact = TASKS[task_id - 1]
 combo = f"{tissue}_{region}"
 
-print(f"INFO: Started! Combo: {combo} (task {task_id}/{len(COMBOS)}, label set: {LABEL_SET})")
+print(f"INFO: Started! Combo: {combo}, n_fact: {n_fact} (task {task_id}/{len(TASKS)}, label set: {LABEL_SET})")
 
 input_dir = "data/07_c2l/"
 data_dir = "data/08_nmf/"
@@ -298,6 +374,39 @@ if region == "whole":
 else:
     adata_vis = adata_vis[adata_vis.obs['region'] == region].copy()
 
+# Pre-create run_colocation()'s own per-combo output directory tree
+# before calling it -- see header note above (point 2) for why this is
+# now a real race that needs handling, not present under the old
+# one-task-per-combo design. path_name is reconstructed exactly as
+# run_colocation() builds it internally (confirmed directly against
+# cell2location/run_colocation.py): the model class name
+# ("_ArchetypalAnalysisCompat", unchanged since the __name__/__qualname__
+# override was deliberately dropped -- see the pickling bug note above
+# the class definition) plus n_obs/n_var, both of which are plain data
+# dimensions derivable straight from the already-filtered adata_vis
+# without needing to instantiate a model -- confirmed against
+# cell2location/models/base/base_model.py's BaseModel.__init__(), which
+# sets self.n_obs/self.n_var from X_data.shape, and X_data itself is just
+# sp_data.obsm[train_args['cell_abundance_obsm']].values, read verbatim
+# (same default key, not overridden in this script's train_args below).
+# Both n_obs and n_var are identical across every n_fact task for this
+# same combo, so this path_name matches exactly what every other
+# concurrent task for this combo will also compute and pre-create --
+# os.makedirs(..., exist_ok=True) is safe under that concurrency (it's a
+# try/except around the actual mkdir syscall, not a check-then-act
+# race), so by the time run_colocation() reaches its own internal
+# `if not os.path.exists(path): os.makedirs(...)` checks, they already
+# exist and it skips straight past its own non-exist_ok creation calls.
+cell_abundance_obsm = "q05_cell_abundance_w_sf"  # run_colocation()'s own train_args default -- not overridden below
+n_obs_combo = adata_vis.obsm[cell_abundance_obsm].shape[0]
+n_var_combo = adata_vis.obsm[cell_abundance_obsm].shape[1]
+path_name = f"_ArchetypalAnalysisCompat_{n_obs_combo}locations_{n_var_combo}factors"
+combo_run_path = f"{results_folder}{path_name}/"
+for _sub in ("stability_plots", "predictive_accuracy", "factor_markers",
+             "location_factors_mean", "cell_type_fractions_mean",
+             "cell_type_fractions_heatmap", "models", "anndata", "spatial"):
+    os.makedirs(f"{combo_run_path}{_sub}/", exist_ok=True)
+
 res_dict, adata_vis = run_colocation(
     adata_vis,
     model_name=_ArchetypalAnalysisCompat,
@@ -310,13 +419,11 @@ res_dict, adata_vis = run_colocation(
     # has a top-level "run_time" key at all -- only the per-n_fact
     # res_dict_1 dict stored at res_dict[f"n_fact{n}"] does. This raises
     # KeyError: 'run_time' unconditionally on the FIRST n_fact value
-    # processed, for ANY model_name, crashing before the loop ever
-    # reaches a second n_fact value -- which would have completely
-    # defeated train_args['n_fact']'s whole 5-19 sweep below, regardless
-    # of which model this script uses.
+    # processed, for ANY model_name -- still relevant even though this
+    # script now only ever passes a single-element n_fact list (below).
     verbose=False,
     train_args={
-        'n_fact': np.arange(5, 20),  # IMPORTANT: use a wider range of the number of factors (5-30)
+        'n_fact': [n_fact],          # single value -- this task's own n_fact; see header note above
         'sample_name_col': 'code',   # per-Visium-section id -- see header note above
         'n_iter': 5000,
         'random_state': 0
@@ -335,9 +442,12 @@ res_dict, adata_vis = run_colocation(
     export_args={'path': results_folder, 'plot_extension': 'png'}
 )
 
-adata_vis.write_h5ad(f"{data_dir}{combo}_AfterNMF.h5ad")
+# Filenames keyed on n_fact as well as combo -- required now that many
+# n_fact tasks share a combo; see header note above (point 1) for the
+# output-collision bug this redesign would otherwise have introduced.
+adata_vis.write_h5ad(f"{data_dir}{combo}_n_fact{n_fact}_AfterNMF.h5ad")
 
-with open(f"{data_dir}{combo}_nmf_res.pkl", "wb") as f:
+with open(f"{data_dir}{combo}_n_fact{n_fact}_nmf_res.pkl", "wb") as f:
     pickle.dump(res_dict, f)
 
-print("INFO: Done")
+print(f"INFO: Done ({combo}, n_fact={n_fact})")
