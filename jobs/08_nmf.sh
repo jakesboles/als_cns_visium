@@ -1,12 +1,12 @@
 #!/bin/bash
-#SBATCH --account b1169
-#SBATCH --partition b1169
+#SBATCH --account b1042
+#SBATCH --partition genomics-himem
 #SBATCH --job-name 08_nmf
 #SBATCH --array=1-42
 #SBATCH --nodes 1
 #SBATCH --ntasks-per-node 1
-#SBATCH --mem 64GB
-#SBATCH --time 6:00:00
+#SBATCH --mem 500GB
+#SBATCH --time 24:00:00
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%A_%a.log
 #SBATCH --verbose
 
