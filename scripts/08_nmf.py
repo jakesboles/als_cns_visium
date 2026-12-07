@@ -42,14 +42,16 @@
 # below (none was present under the old one-task-per-combo design,
 # since only one task ever called run_colocation() for a given combo
 # there):
-# 1. Output-filename collision: this script's own two final save calls
+# 1. Output-filename collision: this script's own final save calls
 #    used to be named only by combo (`{combo}_AfterNMF.h5ad`,
 #    `{combo}_nmf_res.pkl`), which was fine when one task owned a
 #    combo's entire sweep and wrote them once at the end. With 21
 #    separate n_fact tasks now sharing a combo, they would all write to
-#    the exact same two filenames, each one clobbering whichever task
+#    the exact same filenames, each one clobbering whichever task
 #    finished writing last -- silently losing 20 of 21 n_fact values'
-#    results. Fixed by keying both filenames on n_fact too (see the
+#    results. Fixed by keying every per-n_fact output on n_fact too
+#    (now: `nmf_res.pkl` plus two small CSVs -- AfterNMF.h5ad was later
+#    dropped entirely, see further below) -- see the
 #    final save calls below).
 # 2. Output-directory creation race: run_colocation() builds its own
 #    per-combo results subdirectory tree (<results_folder>/<path_name>/
@@ -99,17 +101,47 @@
 #    writes to a distinct path, with no lock contention at all. See the
 #    patch right before the run_colocation() call below.
 #
-# Real, acknowledged storage-cost tradeoff of this redesign, not fixed
-# here: adata_vis.write_h5ad() below now runs once per (combo, n_fact)
-# task rather than once per combo, so the same base AnnData (X, all of
-# the original obsm tables) is now written out redundantly up to 21x per
-# combo -- the only thing that actually differs between those 21 files
-# is the one `.obs` annotation column and `.uns[f'mod_coloc_n_fact{n}']`
-# slot run_colocation() adds for that specific n_fact. Left as-is for
-# now since getting the parallelization and output-collision/race fixes
-# right matters more than this storage overhead, but worth revisiting
-# (e.g. only saving the slim per-n_fact annotation/.uns slot instead of
-# the whole AnnData) if disk usage on the cluster becomes a problem.
+# REWORKED, per explicit user request, to fix both the storage-cost
+# tradeoff above AND the per-task runtime cost: this used to call
+# adata_vis.write_h5ad() once per (combo, n_fact) task, writing out the
+# full base AnnData (X, every original obsm table) redundantly up to
+# 21x per combo even though the only thing that actually differed
+# between those files was one `.obs` annotation column and one
+# `.uns[...]` slot. Dropped entirely -- nothing in this script or
+# 08_nmf_model_selection.py ever read AfterNMF.h5ad back in, so no
+# information is lost. Replaced with two small, targeted CSV exports
+# per (combo, n_fact) task, both pulled straight off the already-fit
+# `mod` object (no new computation): `location_factors_df` (per-spot
+# factor loadings, already indexed by obs_names/barcode -- confirmed
+# via ArchetypalAnalysis.sample2df()) and `cell_type_fractions` (each
+# factor's cell-type composition, indexed by var_names) -- see the
+# final save block below. CSVs, not another pickle/h5ad, specifically
+# so downstream analyses (e.g. joining factor loadings onto a Seurat
+# object's @meta.data by barcode) don't need Python/anndata at all --
+# matches this repo's established convention for per-spot tables meant
+# for R (see 07c_c2l_spot_metadata.py). A third CSV, this combo's own
+# (n_fact-independent) spot metadata/coordinates, is written ONCE per
+# combo rather than once per task -- see that block, right after the
+# region filter below, for why a single designated task (not every
+# task, and not a directory-style exist_ok guard) is what makes this
+# safe under concurrency.
+#
+# Also per explicit user request: skipped run_colocation()'s own
+# per-section spatial PNG plotting entirely (previously confirmed from
+# an actual run to be a major chunk of each task's wall-clock time --
+# one plotnine figure rendered and saved per Visium section, per task,
+# for combos with dozens of sections -- and not something the user had
+# found useful even once). No monkeypatch needed: run_colocation()'s
+# spatial-plotting block is itself gated behind
+# `if export_args["scanpy_coords_name"] is not None:` for data without
+# scanpy's own `.uns['spatial']` (confirmed directly against
+# cell2location/run_colocation.py -- this is the actual branch taken
+# for this project's data, confirmed from a real log showing the
+# plotnine/`c2l_pl.plot_factor_spatial()` path, not `sc.pl.spatial()`),
+# so passing `export_args={'scanpy_coords_name': None, ...}` below
+# disables it cleanly through the library's own existing API, with no
+# effect on anything else in the function (confirmed by grepping for
+# every other use of that key -- there is none).
 #
 # Cleaned up from a colleague's stale draft (hardcoded to motor
 # cortex/white matter only, with a commented-out alternative
@@ -408,6 +440,30 @@ if region == "whole":
 else:
     adata_vis = adata_vis[adata_vis.obs['region'] == region].copy()
 
+# This combo's own spot metadata (code/sample/tissue/region/group/...,
+# whatever 06a/06b carried through to this point, plus spatial
+# coordinates if present) -- the per-spot context needed to make sense
+# of the per-n_fact factor-loading CSVs below (e.g. joining them onto
+# a Seurat object by barcode downstream). Written as ONE file per
+# combo, not per (combo, n_fact) task, since this is identical across
+# every n_fact value for a combo (it's computed entirely from the
+# filter above, before run_colocation() or n_fact enters the picture
+# at all) -- writing it from all 21 n_fact tasks would just reintroduce
+# the same kind of redundant-write problem AfterNMF.h5ad had. Guarded
+# by `n_fact == N_FACT_VALUES[0]` (a fixed, deterministic choice, not a
+# `if not os.path.exists(...)` check) specifically so this is never a
+# race: exactly one task per combo ever attempts this write, full
+# stop, rather than relying on exist_ok-style idempotence the way the
+# directory-creation fix below does (that approach doesn't extend
+# cleanly to a plain CSV write, which has no equivalent safe-under-
+# concurrency flag).
+if n_fact == N_FACT_VALUES[0]:
+    base_meta = adata_vis.obs.copy()
+    if "spatial" in adata_vis.obsm:
+        base_meta["spatial_x"] = adata_vis.obsm["spatial"][:, 0]
+        base_meta["spatial_y"] = adata_vis.obsm["spatial"][:, 1]
+    base_meta.to_csv(f"{results_folder}base_spot_metadata.csv", index=True)
+
 # Pre-create run_colocation()'s own per-combo output directory tree
 # before calling it -- see header note above (point 2) for why this is
 # now a real race that needs handling, not present under the old
@@ -436,9 +492,13 @@ n_obs_combo = adata_vis.obsm[cell_abundance_obsm].shape[0]
 n_var_combo = adata_vis.obsm[cell_abundance_obsm].shape[1]
 path_name = f"_ArchetypalAnalysisCompat_{n_obs_combo}locations_{n_var_combo}factors"
 combo_run_path = f"{results_folder}{path_name}/"
+# "spatial" deliberately dropped from this list -- with scanpy_coords_
+# name=None below, run_colocation() never reaches the code path that
+# would create or write into it at all anymore (see the export_args
+# comment at the run_colocation() call), so there's nothing to race on.
 for _sub in ("stability_plots", "predictive_accuracy", "factor_markers",
              "location_factors_mean", "cell_type_fractions_mean",
-             "cell_type_fractions_heatmap", "models", "anndata", "spatial"):
+             "cell_type_fractions_heatmap", "models", "anndata"):
     os.makedirs(f"{combo_run_path}{_sub}/", exist_ok=True)
 
 # See header note above (point 3) -- a real production run hit this on
@@ -489,18 +549,50 @@ res_dict, adata_vis = run_colocation(
     # actual fix.
     model_kwargs={'random_state': 0},
     # plot_extension: png, not run_colocation()'s own "pdf" default, per
-    # explicit user request -- covers every plot this call produces
-    # (cell_type_factors/location_factors stability plots,
-    # data_vs_posterior_mean, the cell_type_fractions_heatmap, and the
-    # per-section spatial density plots).
-    export_args={'path': results_folder, 'plot_extension': 'png'}
+    # explicit user request -- covers every plot this call still
+    # produces (cell_type_factors/location_factors stability plots,
+    # data_vs_posterior_mean, the cell_type_fractions_heatmap).
+    # scanpy_coords_name: None, not run_colocation()'s own "spatial"
+    # default -- per explicit user request, disables the per-section
+    # spatial PNG plotting entirely (see header note above for why: a
+    # real, substantial per-task runtime cost for plots that hadn't
+    # been opened even once). See header note above for exactly why
+    # this one parameter is sufficient with no monkeypatch needed.
+    export_args={'path': results_folder, 'plot_extension': 'png', 'scanpy_coords_name': None}
 )
 
-# Filenames keyed on n_fact as well as combo -- required now that many
+# adata_vis (the second item run_colocation() returns) is intentionally
+# never saved -- see the REWORKED header note above. Everything this
+# script or anything downstream actually needs comes straight off the
+# trained model instead.
+mod = res_dict[f"n_fact{n_fact}"]["mod"]
+
+# Per-spot factor loadings -- already indexed by obs_names/barcode
+# (confirmed via ArchetypalAnalysis.sample2df()), so this joins
+# directly onto base_spot_metadata.csv above, or onto a Seurat
+# object's @meta.data, by barcode with no reindexing. Column names are
+# cleaned up the same way run_colocation() itself already cleans up
+# cell_type_fractions' columns below (stripping the redundant
+# "mean_<node_name>" prefix sample2df() leaves on this one but not on
+# cell_type_fractions) -- confirmed cell_type_fractions' own renaming
+# happens inside run_colocation() itself, before this point, but
+# location_factors_df's never does.
+location_factors = mod.location_factors_df.copy()
+location_factors.columns = location_factors.columns.str.replace("mean_nUMI_factors", "", regex=False)
+location_factors.to_csv(f"{results_folder}n_fact{n_fact}_location_factors.csv", index=True)
+
+# Each factor's cell-type composition -- indexed by var_names (cell
+# type), columns already cleaned up by run_colocation() itself (see
+# above).
+mod.cell_type_fractions.to_csv(f"{results_folder}n_fact{n_fact}_cell_type_fractions.csv", index=True)
+
+# Filename keyed on n_fact as well as combo -- required now that many
 # n_fact tasks share a combo; see header note above (point 1) for the
 # output-collision bug this redesign would otherwise have introduced.
-adata_vis.write_h5ad(f"{data_dir}{combo}_n_fact{n_fact}_AfterNMF.h5ad")
-
+# Still needed alongside the two CSVs above: 08_nmf_model_selection.py
+# (and any other downstream reanalysis needing the trained model
+# itself -- restart-level results, SSE/varexpl, raw X_data, etc., none
+# of which the two CSVs above carry) reads this, not them.
 with open(f"{data_dir}{combo}_n_fact{n_fact}_nmf_res.pkl", "wb") as f:
     pickle.dump(res_dict, f)
 
