@@ -234,9 +234,26 @@
 # exists as a path at all -- it's results/07_c2l/<tissue>_<label_set>/.
 # This script was originally only asked to split 4 ways by (tissue,
 # region), now 6 with the whole-tissue combos above -- either way it
-# needs ONE label set's cell-type abundances to run NMF on. Confirmed
-# with the user: "microglia_subtypes" is the one this should actually
-# run against (not just a placeholder default anymore).
+# needs ONE label set's cell-type abundances to run NMF on. Originally
+# run against "microglia_subtypes"; now switched to "discrete", per
+# explicit user request.
+#
+# REWORKED, per explicit user request, so switching LABEL_SET doesn't
+# silently overwrite a previous run's output: data_dir/results_folder
+# below are now namespaced by LABEL_SET (data/08_nmf/<label_set>/,
+# results/08_nmf/<label_set>/<combo>/) -- previously neither path
+# depended on LABEL_SET at all, even though the input file read just
+# above always has, so flipping this constant and rerunning would have
+# landed "discrete"'s entire output (CSVs, pickled models, every
+# run_colocation()-generated plot) directly on top of the already-
+# completed "microglia_subtypes" run at the exact same paths. The
+# existing "microglia_subtypes" results on disk are left completely
+# untouched by this change -- they simply live one directory level up
+# from where they used to (confirmed nothing else in this repo reads
+# data/08_nmf/ or results/08_nmf/ by a hardcoded, label-set-unaware
+# path -- 08_nmf_model_selection.py is the only such reader, and it's
+# reworked the same way, with the same LABEL_SET constant, in lockstep
+# with this one).
 #
 # Directory rework, per explicit user request ("I hate the way Thomas
 # saved data... I don't want many nested folders"): 07b_c2l.py's
@@ -383,9 +400,12 @@ class _ArchetypalAnalysisCompat(_ArchetypalAnalysis):
         )
 
 
-# Which 07a/07b label-set combo this reads cell-type abundances from --
-# confirmed with the user, see header note above.
-LABEL_SET = "microglia_subtypes"
+# Which 07a/07b label-set combo this reads cell-type abundances from,
+# and which output paths below are namespaced by -- confirmed with the
+# user, see header note above. Switching this back to
+# "microglia_subtypes" (or any other label set 07a/07b produces) is
+# safe to do later without touching anything on disk from this run.
+LABEL_SET = "discrete"
 
 # (tissue, region) combos -- "mcx"/"sc" tissue codes match
 # 04_spot_annotation.R's own tissue values. "whole" isn't a real
@@ -428,8 +448,9 @@ combo = f"{tissue}_{region}"
 print(f"INFO: Started! Combo: {combo}, n_fact: {n_fact} (task {task_id}/{len(TASKS)}, label set: {LABEL_SET})")
 
 input_dir = "data/07_c2l/"
-data_dir = "data/08_nmf/"
-results_folder = f"results/08_nmf/{combo}/"
+# Both namespaced by LABEL_SET -- see header note above for why.
+data_dir = f"data/08_nmf/{LABEL_SET}/"
+results_folder = f"results/08_nmf/{LABEL_SET}/{combo}/"
 os.makedirs(data_dir, exist_ok=True)
 os.makedirs(results_folder, exist_ok=True)
 
