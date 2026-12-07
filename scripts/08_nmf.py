@@ -38,9 +38,10 @@
 # of SLURM parallelism is now one archetype model, not one combo's whole
 # sweep. All 42 tasks are fully independent.
 #
-# This redesign introduced two new correctness issues, both fixed below
-# (not present under the old one-task-per-combo design, since only one
-# task ever called run_colocation() for a given combo there):
+# This redesign introduced three new correctness issues, all fixed
+# below (none was present under the old one-task-per-combo design,
+# since only one task ever called run_colocation() for a given combo
+# there):
 # 1. Output-filename collision: this script's own two final save calls
 #    used to be named only by combo (`{combo}_AfterNMF.h5ad`,
 #    `{combo}_nmf_res.pkl`), which was fine when one task owned a
@@ -68,6 +69,35 @@
 #    concurrent callers -- it's a try/except around the actual mkdir
 #    syscall, not a check-then-act race) -- see the pre-creation block
 #    below, right before the run_colocation() call.
+# 3. Shared-file WRITE race (confirmed on an actual production run,
+#    where it hit EVERY single task): run_colocation()'s very last
+#    line is `sp_data.write(filename=f"{save_path}sp.h5ad",
+#    compression="gzip")`, where save_path is built from the SAME
+#    n_fact-independent path_name as #2 above -- so every n_fact task
+#    for a combo writes to the exact same HDF5 file path. Unlike #2,
+#    this is a genuine file-level lock conflict, not something
+#    exist_ok=True-style idempotence can fix: two concurrent processes
+#    cannot hold an HDF5 write lock on the same file at once. The real
+#    error: `BlockingIOError: [Errno 11] Unable to synchronously create
+#    file (unable to lock file, errno = 11, error message = 'Resource
+#    temporarily unavailable')`, raised from inside anndata's own
+#    write_h5ad(), at exactly this call. This file is a combined-
+#    summary AnnData accumulating every n_fact's own annotation across
+#    run_colocation()'s per-n_fact loop -- already documented above
+#    (see the point 1 crash writeup) as redundant even under the OLD
+#    design, since this script's own two final save calls already
+#    capture everything actually needed, and neither this script nor
+#    08_nmf_model_selection.py ever reads anndata/sp.h5ad. Fixed by
+#    patching AnnData.write (NOT write_h5ad -- `write` is an alias
+#    assigned to the same function object as write_h5ad at
+#    class-definition time, confirmed directly against anndata==0.10.8's
+#    own source; run_colocation() calls `sp_data.write(...)`, not
+#    `sp_data.write_h5ad(...)`, and reassigning one name doesn't
+#    retroactively change what the other points to) so any call whose
+#    filename ends in the literal "sp.h5ad" cell2location hardcodes
+#    gets this task's own n_fact spliced in first -- every task then
+#    writes to a distinct path, with no lock contention at all. See the
+#    patch right before the run_colocation() call below.
 #
 # Real, acknowledged storage-cost tradeoff of this redesign, not fixed
 # here: adata_vis.write_h5ad() below now runs once per (combo, n_fact)
@@ -225,6 +255,7 @@ import sys
 import pickle
 import numpy as np
 import scanpy as sc
+import anndata as ad
 import h5py
 from cell2location import run_colocation
 from cell2location.models.downstream import ArchetypalAnalysis as _ArchetypalAnalysis
@@ -409,6 +440,26 @@ for _sub in ("stability_plots", "predictive_accuracy", "factor_markers",
              "location_factors_mean", "cell_type_fractions_mean",
              "cell_type_fractions_heatmap", "models", "anndata", "spatial"):
     os.makedirs(f"{combo_run_path}{_sub}/", exist_ok=True)
+
+# See header note above (point 3) -- a real production run hit this on
+# EVERY task: run_colocation()'s own final sp_data.write(filename=
+# f"{save_path}sp.h5ad", ...) call shares the exact same path across
+# every n_fact task for this combo, which is a genuine HDF5 write-lock
+# conflict under real concurrency, not a benign race. Redirect that one
+# hardcoded filename to a per-n_fact-unique one instead -- this file is
+# already documented as redundant (neither this script nor
+# 08_nmf_model_selection.py reads it), so uniquifying rather than
+# losing it is a free, conservative fix.
+_orig_adata_write = ad.AnnData.write
+
+
+def _write_unique_sp_h5ad(self, filename=None, *args, **kwargs):
+    if filename is not None and str(filename).endswith("sp.h5ad"):
+        filename = str(filename)[:-len("sp.h5ad")] + f"sp_n_fact{n_fact}.h5ad"
+    return _orig_adata_write(self, filename, *args, **kwargs)
+
+
+ad.AnnData.write = _write_unique_sp_h5ad
 
 res_dict, adata_vis = run_colocation(
     adata_vis,
