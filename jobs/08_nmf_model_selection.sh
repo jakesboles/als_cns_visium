@@ -28,6 +28,13 @@
 # (reads every {combo}_n_fact{n}_nmf_res.pkl):
 #   id2=$(sbatch --parsable jobs/08_nmf.sh)
 #   sbatch --dependency=afterok:$id2 jobs/08_nmf_model_selection.sh
+#
+# scripts/08_nmf_model_selection.py's own LABEL_SET constant must match
+# whichever label set jobs/08_nmf.sh was actually run against most
+# recently (currently "discrete", switched from "microglia_subtypes" --
+# see that script's own header) -- both scripts namespace every output
+# path by LABEL_SET, so this one reading the wrong value would just
+# find no pickles at all, not silently read stale ones.
 
 module purge
 module load python-miniconda3/4.10.3

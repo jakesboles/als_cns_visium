@@ -50,6 +50,12 @@
 # whole array regardless, since 07b's own array isn't indexed the same
 # way (2 tissues x 2 label sets = 4 tasks, not aligned with this job's
 # own indexing).
+#
+# scripts/08_nmf.py's own LABEL_SET constant switched from
+# "microglia_subtypes" to "discrete", per explicit user request --
+# every output path it writes is namespaced by LABEL_SET specifically
+# so this doesn't overwrite the already-completed "microglia_subtypes"
+# run (see that script's own header for the full reasoning).
 
 module purge
 module load python-miniconda3/4.10.3

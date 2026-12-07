@@ -12,15 +12,24 @@
 # plot per combo, and stops there; no automated single-n_fact pick.
 #
 # Reads each (combo, n_fact) task's already-pickled
-# data/08_nmf/{combo}_n_fact{n}_nmf_res.pkl (08_nmf.py's own final
-# save) -- no retraining, no GPU/heavy compute, just loading already-
-# fit models and computing cheap derived summaries from their already-
-# fit parameters. Not a SLURM array (see jobs/08_nmf_model_selection.sh)
-# -- 42 total (combo, n_fact) pickles to load, each a modest-sized
-# trained model object (location_factors: n_obs x n_fact, cell_type_
-# factors: n_var x n_fact), cheap enough to loop over in one process --
-# matches 07c_c2l_spot_metadata.py's own "not a SLURM array -- cheap
-# enough" precedent for a pure aggregation/reshaping step.
+# data/08_nmf/{LABEL_SET}/{combo}_n_fact{n}_nmf_res.pkl (08_nmf.py's
+# own final save) -- no retraining, no GPU/heavy compute, just loading
+# already-fit models and computing cheap derived summaries from their
+# already-fit parameters. Not a SLURM array (see
+# jobs/08_nmf_model_selection.sh) -- 42 total (combo, n_fact) pickles
+# to load, each a modest-sized trained model object (location_factors:
+# n_obs x n_fact, cell_type_factors: n_var x n_fact), cheap enough to
+# loop over in one process -- matches 07c_c2l_spot_metadata.py's own
+# "not a SLURM array -- cheap enough" precedent for a pure
+# aggregation/reshaping step.
+#
+# LABEL_SET: must match whichever label set 08_nmf.py was actually run
+# against most recently -- see the constant below and 08_nmf.py's own
+# header for why its output paths are namespaced by label set (so a
+# "discrete" run and a "microglia_subtypes" run can coexist on disk
+# without overwriting each other). This script's own output is
+# namespaced the same way, so re-running it after switching LABEL_SET
+# produces a parallel, non-overwriting set of results too.
 #
 # IMPORTANT, confirmed directly against Python's own pickle class-
 # resolution mechanism: unpickling each nmf_res.pkl requires
@@ -81,16 +90,19 @@ class _ArchetypalAnalysisCompat(_ArchetypalAnalysis):
         )
 
 
-# Same combo/n_fact grid as 08_nmf.py -- kept as two separate literals
-# (not imported) since 08_nmf.py is a script, not an importable module;
-# if that grid ever changes, update both files.
+# Same LABEL_SET/combo/n_fact grid as 08_nmf.py -- kept as separate
+# literals (not imported) since 08_nmf.py is a script, not an
+# importable module; if any of this changes, update both files.
+LABEL_SET = "discrete"
 COMBOS = [
     ("mcx", "whole"), ("sc", "whole"),
 ]
 N_FACT_VALUES = list(range(5, 26))
 
-data_dir = "data/08_nmf/"
-results_dir = "results/08_nmf/"  # shared with 08_nmf.py's own per-combo output -- no new subfolder, per this repo's downstream-analysis-script convention
+# Both namespaced by LABEL_SET, matching 08_nmf.py's own paths exactly
+# -- see the header note above for why.
+data_dir = f"data/08_nmf/{LABEL_SET}/"
+results_dir = f"results/08_nmf/{LABEL_SET}/"  # shared with 08_nmf.py's own per-combo output -- no new subfolder beyond that, per this repo's downstream-analysis-script convention
 os.makedirs(results_dir, exist_ok=True)
 
 
