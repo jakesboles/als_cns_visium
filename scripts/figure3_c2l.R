@@ -4,6 +4,7 @@ suppressMessages({
   library(BPCells)
   library(SPOTlight)
   library(scCustomize)
+  library(patchwork)
 })
 
 setwd("/projects/b1169/boles/als_cns_visium")
@@ -170,19 +171,64 @@ celltype_cols <- c(
 s <- AddMetaData(visium_obj, rbind(mcx_c2l %>% dplyr::select("dominant_cell_type_q05"),
                                    sc_c2l %>% dplyr::select("dominant_cell_type_q05")))
 
+# big patchwork to help me pick good sections
+br_samples <- s@meta.data %>% 
+  filter(tissue == "mcx") %>% 
+  pull(code) %>% 
+  unique()
+br_n <- length(br_samples)
+sc_samples <- s@meta.data %>% 
+  filter(tissue == "sc") %>% 
+  pull(code) %>% 
+  unique()
+sc_n <- length(sc_samples) 4
+
+br_p <- SpatialDimPlot(s,
+               images = str_replace_all(br_samples, "-", "."),
+               group.by = "dominant_cell_type_q05",
+               image.alpha = 0,
+               ncol = 4,
+               pt.size = 3.5) &
+  scale_fill_manual(values = celltype_cols) &
+  plot_layout(guides = "collect") &
+  # ggtitle(NULL) & 
+  theme(legend.position = "none",
+        plot.margin = margin(0, 0, 0, 0))
+ggsave(filename = paste0(plots_dir, "c2l_brain_big.png"),
+       br_p,
+       units = "in", dpi = 600,
+       height = 15, width = 20)
+
+sc_p <- SpatialDimPlot(s,
+                      images = str_replace_all(sc_samples, "-", "."),
+                      group.by = "dominant_cell_type_q05",
+                      image.alpha = 0,
+                      ncol = 4,
+                      pt.size = 3.5) &
+  scale_fill_manual(values = celltype_cols) &
+  plot_layout(guides = "collect") &
+  # ggtitle(NULL) & 
+  theme(legend.position = "none",
+        plot.margin = margin(0, 0, 0, 0))
+ggsave(filename = paste0(plots_dir, "c2l_sc_big.png"),
+       sc_p,
+       units = "in", dpi = 600,
+       height = 15, width = 20)
+
+
 SpatialDimPlot(s,
-               images = c("JSB146.7", "AN72.4"),
+               images = c("JSB146.1", "JSB164.4"),
                group.by = "dominant_cell_type_q05",
                image.alpha = 0,
                ncol = 1,
-               pt.size = 3.5) &
+               pt.size = 5) &
   scale_fill_manual(values = celltype_cols) &
   plot_layout(guides = "collect") &
   ggtitle(NULL) & 
   theme(legend.position = "none",
         plot.margin = margin(0, 0, 0, 0))
 save_figure(last_plot(),
-            filename = paste0(plots_dir, "c2l_predictions.pdf"),
+            filename = paste0(plots_dir, "c2l_predictions2.pdf"),
             height = 8, width = 4)
 
 # Analyze microglia prediction akin to WGCNA's module scores --------------
