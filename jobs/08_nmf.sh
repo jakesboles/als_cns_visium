@@ -6,7 +6,7 @@
 #SBATCH --nodes 1
 #SBATCH --ntasks-per-node 1
 #SBATCH --mem 500GB
-#SBATCH --time 24:00:00
+#SBATCH --time 48:00:00
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%A_%a.log
 #SBATCH --verbose
 
@@ -28,17 +28,41 @@
 # sequentially, taking days for the larger combos) to this 42-task
 # array (one task per (combo, n_fact) pair, each training/evaluating/
 # saving exactly one archetype model). --mem/--time dropped accordingly
-# -- the old 500GB/48:00:00 was sized (unmeasured) for up to 15 trained
-# model objects accumulating in one process's memory across a
-# sequential sweep (run_colocation()'s own res_dict keeps every
-# n_fact's trained `mod` object resident until the whole sweep
-# finishes); each task here only ever holds one. Per the user, a single
-# n_fact's own training (5 restarts) + stability eval + posterior
-# sampling + saving should take roughly an hour or two, so --time
-# 6:00:00 leaves real margin over that estimate. Both numbers are a
-# reasoned-down, NOT measured, starting point -- check `seff <jobid>`
-# after the first real run of this array and adjust (mem in particular
-# is a guess with no prior single-n_fact measurement to anchor it).
+# at the time of this redesign -- the old 500GB/48:00:00 was sized
+# (unmeasured) for up to 15 trained model objects accumulating in one
+# process's memory across a sequential sweep (run_colocation()'s own
+# res_dict keeps every n_fact's trained `mod` object resident until the
+# whole sweep finishes); each task here only ever holds one. Per the
+# user, a single n_fact's own training (5 restarts) + stability eval +
+# posterior sampling + saving was expected to take roughly an hour or
+# two, so --time was first set to 6:00:00 -- this estimate turned out
+# to be well off for the high end of n_fact (see below).
+#
+# --mem/--time BOTH re-raised twice since, based on real runs, not
+# further guessing:
+# - --mem raised from 64GB to 500GB (and --account/--partition switched
+#   to b1042/genomics-himem) after real OOMs on the actual cluster.
+# - --time raised from 6:00:00 to 24:00:00, then to 48:00:00, after
+#   confirming via `sacct -j <jobid> --format=JobID,Elapsed,NodeList,
+#   State` on two real full-array runs that elapsed time climbs
+#   steeply and genuinely with n_fact -- ~2h at n_fact=5 up to 10-16h+
+#   (and outright TIMEOUT at the 12:05:xx mark under the then-current
+#   --time) at the high end of n_fact=20-25, for BOTH combos, on single
+#   nodes with no sign of resource contention -- so this is real
+#   per-n_fact cost, not an artifact of how the array is parallelized.
+#   48:00:00 is a flat, uniform ceiling for every task (per explicit
+#   user request, not scaled per n_fact/combo -- the cheap low-n_fact
+#   tasks finish in ~2h regardless and simply don't use their full
+#   budget; SLURM doesn't charge for unused time within a job's own
+#   allocation, it only affects queue scheduling class).
+# - Separately (not a --time/--mem issue): several tasks were crashing
+#   outright, confirmed from real logs, on a KeyError inside
+#   run_colocation()'s own final sp_data.write() call while serializing
+#   adata_vis.layers -- see scripts/08_nmf.py's own header for the full
+#   diagnosis and fix (dropping .layers before run_colocation() is
+#   called, since nothing reads it and it was likely also inflating
+#   every task's real wall-clock cost on top of the genuine n_fact
+#   scaling above).
 #
 # Must run after jobs/07b_c2l.sh's matching tissue task has finished
 # (reads that step's saved adata_vis_after.h5ad) -- e.g.:

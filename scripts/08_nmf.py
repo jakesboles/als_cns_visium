@@ -461,6 +461,49 @@ if region == "whole":
 else:
     adata_vis = adata_vis[adata_vis.obs['region'] == region].copy()
 
+# adata_vis.layers carries one full (n_spots x n_genes) dense expected-
+# expression matrix PER CELL TYPE -- 07b_c2l.py's own save step (see
+# that script's header: `for i, n in enumerate(mod.factor_names_):
+# adata_vis.layers[n] = expected_dict['mu'][i]`). This is the exact
+# same per-cell-type dense-layer bloat 07c_c2l_spot_metadata.py already
+# had to work around (via a careful partial h5py read) to avoid a real
+# OOM -- confirmed nothing here reads it either: run_colocation()'s own
+# archetype math only touches obsm['q05_cell_abundance_w_sf'], and
+# nothing in this script or 08_nmf_model_selection.py ever looks at
+# .layers. Dropped before run_colocation() is called at all, for two
+# real, confirmed reasons, not just tidiness:
+# 1. A real production crash, confirmed from actual cluster logs across
+#    multiple (combo, n_fact) tasks: run_colocation()'s very last line,
+#    sp_data.write(filename=f"{save_path}sp.h5ad", compression="gzip"),
+#    raised KeyError: "Unable to synchronously open object (object
+#    '<cell type>' doesn't exist)" while serializing .layers -- a
+#    DIFFERENT cell type on every failing task (Endothelial cell,
+#    Microglia, Oligodendrocyte, confirmed from 3 separate logs for the
+#    sc_whole/discrete combo, which has 20 cell types here), not the
+#    same one each time. That rules out a deterministic bug tied to one
+#    specific layer or a stale leftover file from an earlier timed-out
+#    attempt (either of those would fail consistently, not on an
+#    essentially arbitrary key each run) -- this is far more consistent
+#    with resource exhaustion partway through gzip-compressing and
+#    flushing ~20 separate multi-GB dense arrays (181,989 spots x
+#    n_genes each, for this combo) in one write call, non-
+#    deterministically. Since the exception propagates out of
+#    run_colocation() before it returns res_dict, this crash was ALSO
+#    silently losing this script's own two CSV writes + pickle dump
+#    below for every task that hit it, on top of the (already
+#    documented as redundant/unread) sp*.h5ad file itself.
+# 2. Even on tasks that didn't crash, writing ~20 full gene-expression-
+#    sized dense matrices with gzip compression, for every single one
+#    of the 42 (combo, n_fact) tasks, is pure wasted I/O/memory time on
+#    data nothing downstream uses -- a likely real contributor to the
+#    much-higher-than-estimated per-task wall-clock time (see
+#    jobs/08_nmf.sh's own --time history), on top of the separate,
+#    genuine n_fact-driven cost increase in run_colocation()'s own
+#    archetype-fitting work (confirmed from sacct: elapsed time climbs
+#    steeply and real-ly with n_fact, independent of this bug).
+for _layer_key in list(adata_vis.layers.keys()):
+    del adata_vis.layers[_layer_key]
+
 # This combo's own spot metadata (code/sample/tissue/region/group/...,
 # whatever 06a/06b carried through to this point, plus spatial
 # coordinates if present) -- the per-spot context needed to make sense
