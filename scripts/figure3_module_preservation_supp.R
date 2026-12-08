@@ -105,8 +105,10 @@ setwd("/projects/b1169/boles/als_cns_visium")
 
 source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 
-plots_dir <- "figures/figure3/"
+plots_dir <- "figures/supp5/"
 dir.create(plots_dir, recursive = T, showWarnings = F)
+
+data_dir <- "results/wgcna_cross_modality/"
 
 alpha <- 0.05
 
@@ -128,7 +130,7 @@ networks <- list(
   microglia_sc_consensus = list(
     modules_file = "/projects/b1169/boles/als_cns_scrnaseq/results/wgcna_consensus/Microglia/modules.csv",
     scores_file = "results/wgcna_cross_modality/module_scores_ucell.csv",
-    existing_fits_file = NA,
+    existing_fits_file = ,
     label = "Microglia (scRNAseq)\nscored on Visium"
   ),
   visium_consensus = list(
@@ -150,8 +152,8 @@ net_order <- names(networks)
 # so it's fit fresh here, cached to plots_dir so repeat runs of this
 # script don't refit it.
 
-lmm_file <- paste0(plots_dir, "module_preservation_lmm.csv")
-joint_file <- paste0(plots_dir, "module_preservation_joint_tests.csv")
+lmm_file <- paste0(data_dir, "module_preservation_lmm.csv")
+joint_file <- paste0(data_dir, "module_preservation_joint_tests.csv")
 
 fit_module <- function(df){
   lme4::lmer(active_module ~ group * compartment + (1 | sample/code), data = df)
@@ -312,7 +314,7 @@ overlap_df <- expand_grid(module_l = ml, module_r = mr) %>%
   mutate(padj = p.adjust(p.value, method = "BH"))
 
 write.csv(overlap_df,
-         file = paste0(plots_dir, "module_preservation_overlap.csv"),
+         file = paste0(data_dir, "module_preservation_overlap.csv"),
          row.names = F)
 
 # NetRep preservation calls -------------------------------------------------
