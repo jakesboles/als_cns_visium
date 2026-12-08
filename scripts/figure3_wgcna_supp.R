@@ -54,7 +54,7 @@ p_list <- lapply(seq_along(compartment_labels), function(i){
 p <- wrap_plots(p_list, nrow = 2)
 save_figure(p,
            filename = paste0(plots_dir, "wgcna_soft_powers.pdf"),
-           height = 3, width = 4.4)
+           height = 3, width = 5)
 
 # LMM significance heatmap ---------------------------------------------
 # NOT USED
