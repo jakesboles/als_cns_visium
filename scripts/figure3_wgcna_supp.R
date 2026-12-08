@@ -1,37 +1,3 @@
-# Supplementary WGCNA figure for this project's own consensus WGCNA
-# analysis (wgcna_consensus.R/wgcna_consensus_analysis.R output): the
-# dendrogram and soft-power diagnostics are redrawn directly from the
-# saved hdWGCNA experiment object (data/wgcna_consensus/
-# wgcna_experiment.rds -- just @misc[[wgcna_name]], not a full Seurat
-# object, per that script's own save step) via PlotDendrogram()/
-# PlotSoftPowers(), reattached to a dummy Seurat object just large
-# enough to hold the experiment (no raw counts/real spots needed, so
-# still no TOM/soft-power recomputation). Mirrors
-# als_cns_scrnaseq/r_scripts/figure2_wgcna_supp.R's own technique for
-# its analogous microglial consensus WGCNA (same reattach-to-dummy-
-# object approach, same reason to avoid embedding the already-rendered
-# PNGs via cowplot::draw_image()/magick). Interactive, not a SLURM job
-# -- matches this repo's existing figure3_*.R scripts and
-# dataset_overview_figs.R, none of which get a jobs/*.sh wrapper.
-#
-# Scope is deliberately just the two diagnostics asked for (dendrogram,
-# soft power) -- als_cns_scrnaseq's figure2_wgcna_supp.R also redraws a
-# ModuleCorrelogram() panel and a (marked "NOT USED"/dead) LMM
-# significance heatmap from that script's own downstream analysis;
-# neither is reproduced here, to stay scoped to what was asked rather
-# than padding this out to match that script's full surface area.
-#
-# Compartment labels for the per-compartment soft-power panels are
-# recovered from PlotSoftPowers()'s own named return list
-# (names(plot_list)), not hardcoded -- unlike wgcna_consensus.R itself
-# (which labels panels from its own compartments <- unique(obj$
-# compartment) at run time), this script never reconstructs the full
-# Visium object, so it has no independent way to confirm hdWGCNA's
-# internal multi_groups ordering if PlotSoftPowers() ever returns an
-# unnamed list for a consensus (multi-group) object; the stop() below
-# guards against silently mislabeling panels if that assumption doesn't
-# hold, rather than guessing a fallback order.
-
 suppressMessages({
   library(ggplot2)
   library(tidyverse)
@@ -45,7 +11,7 @@ setwd("/projects/b1169/boles/als_cns_visium")
 source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 
 data_dir <- "data/wgcna_consensus/"
-plots_dir <- "figures/figure3/"
+plots_dir <- "figures/supp5/"
 dir.create(plots_dir, recursive = T, showWarnings = F)
 
 wgcna_name <- "wgcna_consensus"
@@ -72,7 +38,9 @@ pdf(file = paste0(plots_dir, "wgcna_dendrogram.pdf"),
 PlotDendrogram(obj, main = "Consensus WGCNA dendrogram")
 dev.off()
 
-plot_list <- PlotSoftPowers(obj)
+plot_list <- PlotSoftPowers(obj,
+                            text_size = 5 / .pt,
+                            point_size = 3)
 
 compartment_labels <- c("MCX GM", "MCX WM", "SC GM", "SC WM")
 
@@ -83,7 +51,87 @@ p_list <- lapply(seq_along(compartment_labels), function(i){
     theme(plot.title = element_text(hjust = 0.5))
 })
 
-p <- wrap_plots(p_list, ncol = 2)
+p <- wrap_plots(p_list, nrow = 2)
 save_figure(p,
            filename = paste0(plots_dir, "wgcna_soft_powers.pdf"),
-           height = 6, width = 6)
+           height = 3, width = 4.4)
+
+# LMM significance heatmap ---------------------------------------------
+# NOT USED
+# wgcna_consensus_analysis.R saved the fitted lmer() models
+# (lmer_stats.rds) but never saved module identity alongside them --
+# cols[i]/color[i] there were derived from module_scores_ucell.csv's
+# own column order and never persisted. Re-deriving that same order
+# here from the same CSV (identical logic, same source file) recovers
+# which list element is which module without refitting anything.
+
+scores <- read.csv(paste0("results/wgcna_consensus/module_scores_ucell.csv"))
+cols <- colnames(scores)[str_detect(colnames(scores), "UCell_kNN")]
+modules_ordered <- str_remove_all(cols, "_UCell_kNN")
+
+fit <- readRDS(paste0(data_dir, "lmer_fits.rds"))
+
+if (length(fit) != length(modules_ordered)){
+  stop("length(fit) (", length(fit), ") from lmer_stats.rds does not match ",
+       "the number of UCell module score columns in module_scores_ucell.csv ",
+       "(", length(modules_ordered), ") -- this script assumes the two line ",
+       "up positionally (the order wgcna_consensus_analysis.R built them in ",
+       "originally). Check whether module_scores_ucell.csv has changed since ",
+       "lmer_stats.rds was last saved.")
+}
+
+# jt <- list()
+sig_df <- matrix(nrow = length(fit),
+                 ncol = 4)
+
+for (i in seq_along(fit)){
+  jt <- joint_tests(fit[[i]])
+  
+  sig_df[i, 1] <- modules_ordered[i]
+  sig_df[i, c(2:4)] <- jt$p.value
+}
+
+sig_df <- sig_df %>% 
+  as.data.frame()
+colnames(sig_df) <- c("module", "group", "compartment", "group:compartment")
+
+
+plot_df <- sig_df %>% 
+  pivot_longer(!module, 
+               names_to = "model.term",
+               values_to = "p.value") %>%
+  mutate(p.value = as.numeric(p.value)) %>%
+  mutate(p.value = p.adjust(p.value)) %>% 
+  mutate(sig = case_when(p.value < 0.001 ~ "***",
+                         p.value < 0.01 ~ "**",
+                         p.value < 0.05 ~ "*",
+                         .default = "ns"),
+         model.term = factor(model.term,
+                             levels = c("group", "compartment", "group:compartment"),
+                             labels = c("Group", "Compartment", "Group x Compartment")))
+
+# Order modules by strongest signal, most significant at top -- this is
+# the part meant to visually justify focusing on blue/turquoise.
+module_order <- plot_df %>%
+  group_by(module) %>%
+  summarise(min_p = min(p.value)) %>%
+  arrange(min_p) %>%
+  pull(module)
+
+label_colors <- setNames(rep("black", length(module_order)), module_order)
+# label_colors[mois] <- moi_colors
+
+plot_df %>%
+  group_by(model.term) %>%
+  mutate(scaled = scale(p.value)[1]) %>% 
+mutate(module = factor(module, levels = module_order)) %>%
+  ggplot(aes(y = model.term, x = module)) +
+  geom_tile(aes(fill = -log10(p.value)), color = "black") +
+  geom_text(aes(label = sig)) +
+  scale_fill_gradient(low = "white", high = "firebrick") +
+  scale_y_discrete(limits = rev) +
+  labs(x = NULL, y = NULL, fill = "-log10(padj)") +
+  theme_minimal() +
+  theme_als_project() +
+  rotate_x_text(90) +
+  theme(axis.ticks = element_blank())
