@@ -12,15 +12,14 @@
 #
 # What's genuinely analogous here vs. what had to be adapted, since
 # this project has no equivalent of that script's 5-network comparison
-# matrix or its NetRep-based preservation calls (module_preservation.R/
-# NetRep -- no cross-repo NetRep run exists for this project at all):
+# matrix (there's only one native Visium network to compare against):
 #
 # - "Left" network: the scRNAseq sibling repo's own microglial consensus
 #   WGCNA modules (gene membership from als_cns_scrnaseq/results/
 #   wgcna_consensus/Microglia/modules.csv, same absolute cross-repo
 #   path wgcna_scnrnaseq_module_scores.R already reads). "Right"
 #   network: this project's own Visium consensus WGCNA modules
-#   (results/wgcna_consensus/modules_2pct.csv). Only one pair, since
+#   (results/wgcna_consensus/modules.csv). Only one pair, since
 #   there's only one native Visium network to compare against -- unlike
 #   the sibling script's 5-network grid, there's no split-tile
 #   preservation heatmap here, just the one bipartite map.
@@ -28,13 +27,28 @@
 #   more overlap than chance) per (left module, right module) pair,
 #   universe = genes present in both module tables (grey included, same
 #   as the template), BH-adjusted across all pairs in the map.
-# - NO preservation-based edge linetype -- the template's edges encode
-#   both gene-overlap odds ratio (linewidth) AND NetRep preservation
-#   call (linetype); only the first half applies here, since there's no
-#   NetRep run between these two networks. Flagged rather than faked:
-#   if an actual preservation statistic (NetRep or otherwise) gets run
-#   later for this specific pair, add the linetype mapping back in,
-#   matching the template's scale_linetype_manual() block.
+# - Preservation-based edge linetype DOES apply here, corrected after
+#   initially assuming (wrongly) that no NetRep run existed for this
+#   pair: scripts/wgcna_module_preservation_with_scrna.R (SLURM array
+#   via jobs/wgcna_module_preservation_with_sc.sh +
+#   wgcna_module_preservation_with_sc_params.txt) already ran
+#   NetRep::ModulePreservationNetRep() between this project's own
+#   Visium consensus network and the sc repo's Microglia consensus
+#   network, in BOTH directions, saving results/wgcna_cross_modality/
+#   pvals_<ref>_into_<query>.csv (+ an observed_*.csv counterpart) per
+#   direction. The direction this figure needs -- are the LEFT
+#   network's (sc Microglia's) modules preserved when tested against
+#   the RIGHT network's (Visium's) data -- is params.txt's row 2
+#   (name1 = "Microglia", name2 = "spatial"), i.e.
+#   results/wgcna_cross_modality/pvals_Microglia_into_spatial.csv. The
+#   reverse direction (pvals_spatial_into_Microglia.csv, Visium modules
+#   tested in the sc microglia data) also exists but isn't used here --
+#   this bipartite map is oriented left-to-right, not symmetric.
+#   preservation_rule/preservation_adjust below reuse the template's own
+#   two settings/definitions verbatim ("max" = NetRep's own
+#   recommendation, a module counts as preserved only if every one of
+#   its 7 preservation statistics passes; BH-adjusted within this one
+#   pairing) rather than introducing a third option.
 # - Node fill (disease-effect t-statistic, sALS/C9orf72 vs. Control)
 #   is NOT computed the same way for both sides, because the two
 #   module score tables these modules come from differ in one important
@@ -55,7 +69,7 @@
 #   LMM. For the RIGHT network (this project's own native Visium
 #   modules), the per-module lmer() fits ALREADY EXIST --
 #   wgcna_consensus_analysis.R already fit and saved
-#   data/wgcna_consensus/lmer_fits_2pct.rds with this exact formula, so
+#   data/wgcna_consensus/lmer_fits.rds with this exact formula, so
 #   those are read back and reused rather than refit from scratch (same
 #   "fit once" spirit as the template's own caching, just reusing an
 #   existing cache instead of building a new one). Only the LEFT
@@ -96,6 +110,12 @@ dir.create(plots_dir, recursive = T, showWarnings = F)
 
 alpha <- 0.05
 
+# NetRep preservation settings -- see header note above; reused verbatim
+# from the template rather than redesigned.
+preservation_rule <- "max"
+preservation_adjust <- "BH"
+preservation_file <- "results/wgcna_cross_modality/pvals_Microglia_into_spatial.csv"
+
 # Networks ------------------------------------------------------------------
 # left = scRNAseq sibling repo's microglial consensus modules, scored on
 # this project's own Visium spots (wgcna_scnrnaseq_module_scores.R's
@@ -112,9 +132,9 @@ networks <- list(
     label = "Microglia (scRNAseq)\nscored on Visium"
   ),
   visium_consensus = list(
-    modules_file = "results/wgcna_consensus/modules_2pct.csv",
-    scores_file = "results/wgcna_consensus/module_scores_ucell_2pct.csv",
-    existing_fits_file = "data/wgcna_consensus/lmer_fits_2pct.rds",
+    modules_file = "results/wgcna_consensus/modules.csv",
+    scores_file = "results/wgcna_consensus/module_scores_ucell.csv",
+    existing_fits_file = "data/wgcna_consensus/lmer_fits.rds",
     label = "Visium\n(native consensus)"
   )
 )
@@ -295,9 +315,37 @@ write.csv(overlap_df,
          file = paste0(plots_dir, "module_preservation_overlap.csv"),
          row.names = F)
 
+# NetRep preservation calls -------------------------------------------------
+# Real preservation statistics from wgcna_module_preservation_with_scrna.R's
+# already-run NetRep comparison (see header note above) -- not a gap, this
+# session initially assumed wrongly. Module names in this file are the
+# reference's (left network's, "Microglia") own hdWGCNA colors, joining
+# directly onto edges$module_l.
+
+pres_df <- read.csv(preservation_file) %>%
+  dplyr::rename(module = X) %>%
+  filter(!module %in% c("grey", "gold")) %>%
+  pivot_longer(!module, names_to = "statistic", values_to = "p") %>%
+  group_by(module) %>%
+  summarise(p_summary = if (preservation_rule == "max") max(p, na.rm = T) else mean(p, na.rm = T),
+           .groups = "drop") %>%
+  mutate(padj = p.adjust(p_summary, method = preservation_adjust),
+         preserved = padj < alpha)
+
+write.csv(pres_df,
+         file = paste0(plots_dir, "module_preservation_netrep_calls.csv"),
+         row.names = F)
+
 edges <- overlap_df %>%
   filter(padj < alpha) %>%
-  mutate(log2_or = pmin(log2(odds_ratio), 8))
+  left_join(pres_df %>% dplyr::select(module, preserved),
+           by = c("module_l" = "module")) %>%
+  mutate(log2_or = pmin(log2(odds_ratio), 8),
+         preservation = case_when(preserved ~ "Preserved",
+                                  !preserved ~ "Not preserved",
+                                  .default = "Not tested"),
+         preservation = factor(preservation,
+                               levels = c("Preserved", "Not preserved", "Not tested")))
 
 # Bipartite module map --------------------------------------------------------
 # Node order: left by mean ALS t (strongest on top); right by the
@@ -374,7 +422,8 @@ headers <- tibble(
 
 p <- ggplot() +
   geom_path(data = edge_paths,
-           aes(x = x, y = y, group = edge, linewidth = log2_or),
+           aes(x = x, y = y, group = edge, linewidth = log2_or,
+               linetype = preservation),
            color = "grey40",
            alpha = 0.8,
            lineend = "round") +
@@ -402,10 +451,15 @@ p <- ggplot() +
                        limits = c(-t_lim, t_lim),
                        oob = squish) +
   scale_linewidth(range = c(0.2, 1.5)) +
+  scale_linetype_manual(values = c("Preserved" = "solid",
+                                   "Not preserved" = "22",
+                                   "Not tested" = "11"),
+                        drop = F) +
   scale_x_continuous(expand = expansion(add = c(1.1, 1.1))) +
   scale_y_continuous(expand = expansion(add = c(0.6, 0.2))) +
   labs(fill = "Group t\n(vs. Control)",
-       linewidth = "Gene overlap\nlog2(OR)") +
+       linewidth = "Gene overlap\nlog2(OR)",
+       linetype = "NetRep") +
   theme_void() +
   theme_als_project() +
   theme(legend.box.spacing = unit(0.05, "cm"))

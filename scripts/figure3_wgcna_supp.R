@@ -2,8 +2,8 @@
 # analysis (wgcna_consensus.R/wgcna_consensus_analysis.R output): the
 # dendrogram and soft-power diagnostics are redrawn directly from the
 # saved hdWGCNA experiment object (data/wgcna_consensus/
-# wgcna_experiment_2pct.rds -- just @misc[[wgcna_name]], not a full
-# Seurat object, per that script's own save step) via PlotDendrogram()/
+# wgcna_experiment.rds -- just @misc[[wgcna_name]], not a full Seurat
+# object, per that script's own save step) via PlotDendrogram()/
 # PlotSoftPowers(), reattached to a dummy Seurat object just large
 # enough to hold the experiment (no raw counts/real spots needed, so
 # still no TOM/soft-power recomputation). Mirrors
@@ -52,7 +52,7 @@ wgcna_name <- "wgcna_consensus"
 
 # Dendrogram + soft power -- redrawn from the saved hdWGCNA experiment ------
 
-wgcna_experiment <- readRDS(paste0(data_dir, "wgcna_experiment_2pct.rds"))
+wgcna_experiment <- readRDS(paste0(data_dir, "wgcna_experiment.rds"))
 
 dummy_mat <- matrix(0,
                     nrow = length(wgcna_experiment$wgcna_genes),
