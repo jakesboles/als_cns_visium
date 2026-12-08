@@ -4,7 +4,7 @@
 #SBATCH --job-name wgcna_scnrnaseq_module_scores
 #SBATCH --nodes 1
 #SBATCH --ntasks-per-node 16
-#SBATCH --mem 64G
+#SBATCH --mem 220G
 #SBATCH --time 6:00:00
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%j.log
 #SBATCH --verbose
