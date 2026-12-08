@@ -15,12 +15,12 @@ source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 
 in_dir <- paste0("results/wgcna_consensus/")
 
-plots_dir <- "figures/figure3/"
+plots_dir <- "figures/supp5/"
 
-mois <- c("yellow")
-# moi_names <- c("ALS module 1", "ALS module 2")
+mois <- c("blue", "green", "yellow")
+moi_names <- c("ALS module 1", "ALS module 2", "Immune module")
 # moi_colors <- c("#3B3B98", "#8C510A")
-moi_colors <- c("#F0A500")
+moi_colors <- mois
 
 # kME plots ---------------------------------------------------------------
 
@@ -42,7 +42,7 @@ for (i in seq_along(mois)){
     scale_x_continuous(expand = c(0, 0),
                        n.breaks = 4) + 
     labs(x = "kME") +
-    ggtitle(paste0("ALS spatial module ", i)) +
+    ggtitle(paste0(moi_names[i])) +
     theme_linedraw() + 
     theme_als_project(title_size = 7) +
     theme(axis.title.y = element_blank(),
@@ -90,29 +90,30 @@ obj <- AddMetaData(obj,
 
 # Spatial FeaturePlots ------------------------------------------------------------
 
-module_grad <-c("#1C1C1C", "#4D3A20", "#805C21", "#B77F1A", "#F0A500")
+# module_grad <-c("#1C1C1C", "#4D3A20", "#805C21", "#B77F1A", "#F0A500")
 
 example_images <- c("JSB146.4", "AN72.8", "AN67.7", "AN72.4")
 
-example_module <- "yellow"
-
-SpatialFeaturePlot(obj,
-                   images = example_images,
-                   features = paste0(example_module, "_UCell_kNN"),
-                   # colors_use = viridis_inferno_light_high,
-                   image.alpha = 0,
-                   pt.size = 5,
-                   ncol = 2,
-                   keep.scale = "all") +
-  plot_layout(guides = "collect") &
-  ggtitle(NULL) &
-  guides(fill = guide_colorbar(direction = "vertical")) & 
-  theme(legend.title = element_blank(),
-        legend.text = element_blank(),
-        legend.ticks = element_blank()) 
-save_figure(last_plot(),
-            filename = paste0(plots_dir, "wgcna_module", i, "_spatial_feature.pdf"),
-            height = 2, width = 3)
+for (i in seq_along(mois)){
+  
+  p <- SpatialFeaturePlot(obj,
+                          images = example_images,
+                          features = paste0(mois[i], "_UCell_kNN"),
+                          # colors_use = viridis_inferno_light_high,
+                          image.alpha = 0,
+                          pt.size = 5,
+                          ncol = 2,
+                          keep.scale = "all") +
+    plot_layout(guides = "collect") &
+    ggtitle(NULL) &
+    guides(fill = guide_colorbar(direction = "vertical")) & 
+    theme(legend.title = element_blank(),
+          legend.text = element_blank(),
+          legend.ticks = element_blank()) 
+  save_figure(p,
+              filename = paste0(plots_dir, "wgcna_module", i, "_spatial_feature.pdf"),
+              height = 2, width = 3)
+}
 
 # Expression plots ---------------------------------------------------
 
@@ -182,6 +183,50 @@ for (i in seq_along(mois)){
           plot.title = element_text(margin = margin(b = 1, "cm")))
   save_figure(p,
               filename = paste0(plots_dir, "wgcna_module", i, "_expression.pdf"),
-              height = 2, width = 3)
+              height = 2, width = 2.5)
 }
 
+# ORA results -------------------------------------------------------------
+
+wrap_n <- c(32, 22, 23)
+
+for (i in seq_along(mois)){
+  
+  ora <- read.csv(paste0(in_dir, mois[i], "_ora.csv"))
+  
+  ora %>%
+    filter(Count > 10 & p.adjust < 0.05 &
+             str_detect(X, "GOBP|GOMF|GOCC")) %>%
+    mutate(db = str_split_i(X, "_", i = 1) %>% 
+             str_remove_all("GO"),
+           path = str_remove_all(X, "GOBP_|GOMF_|GOCC_")) %>%
+    mutate(path = paste0(str_replace_all(path, "_", " "), " (", db, ")")) %>%
+    arrange(desc(FoldEnrichment)) %>%
+    mutate(path = fct_inorder(path)) %>%
+    slice_head(n = 6) %>% 
+    ggplot(aes(y = path,
+               x = FoldEnrichment)) +
+    geom_col(aes(fill = Count),
+             linewidth = 0.25,
+             color = "black") + 
+    scale_fill_gradientn(
+      colours = c("#E6E6E6", mois[i])) +
+    scale_x_continuous(expand = c(0, 0)) +
+    scale_y_discrete(labels = label_wrap(width = wrap_n[i]),
+                     limits = rev)  +
+    labs(x = "Fold enrichment",
+         fill = "# genes\nshared") +
+    ggtitle(paste0("Module ", i, " pathway enrichment")) +
+    theme_linedraw() + 
+    theme_als_project(title_size = 7) +
+    theme(plot.margin = margin(0, 0, 0, 0),
+          plot.title = element_text(margin = margin(b = 1, "cm")),
+          legend.box.spacing = unit(0.05, "cm"),
+          axis.title.y = element_blank(),
+          axis.title.x = element_text(margin = margin(t = 0.025, unit = "cm")),
+          axis.text.y = element_text(size = 5),
+          axis.ticks.y = element_blank())
+  save_figure(last_plot(),
+              filename = paste0(plots_dir, "wgcna_module", i, "_ora.pdf"),
+              height = 2, width = 2.6)
+}
