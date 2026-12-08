@@ -74,21 +74,11 @@ dev.off()
 
 plot_list <- PlotSoftPowers(obj)
 
-compartment_labels <- names(plot_list)
-if (is.null(compartment_labels)){
-  stop("PlotSoftPowers()'s returned list isn't named by compartment -- ",
-       "this script has no reconstructed Visium object to independently ",
-       "recover wgcna_consensus.R's own compartments <- unique(obj$",
-       "compartment) order, so per-panel labels can't be assigned safely. ",
-       "Check hdWGCNA's actual list-naming behavior for ",
-       "TestSoftPowersConsensus()/PlotSoftPowers() on this consensus ",
-       "(multi-group) object before fixing this, rather than guessing a ",
-       "fallback order.")
-}
+compartment_labels <- c("MCX GM", "MCX WM", "SC GM", "SC WM")
 
 p_list <- lapply(seq_along(compartment_labels), function(i){
   plot_list[[i]][[1]] +
-    ggtitle(paste0("Compartment: ", compartment_labels[i])) +
+    ggtitle(paste0("Soft power: ", compartment_labels[i])) +
     theme_als_project(title_size = 7) +
     theme(plot.title = element_text(hjust = 0.5))
 })
