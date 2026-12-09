@@ -38,7 +38,7 @@ suppressMessages({
 # and runtime scaled prohibitively, hence jobs/c2l_downstream_analysis.sh
 # (250GB/2 days, unmeasured starting point -- check `seff <jobid>` and
 # adjust) rather than an interactive run.
-emm_options(lmerTest.limit = Inf)
+# emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
@@ -48,7 +48,7 @@ dir.create(results_out,
            showWarnings = F,
            recursive = T)
 
-label_type <- "discrete" # change if wanting to use microglia subtypes
+label_type <- "microglia_subtypes" # change if wanting to use microglia subtypes
 tissues <- c("mcx", "sc")
 
 # Load C2L metadata -------------------------------------------------------
@@ -139,7 +139,7 @@ for (i in seq_along(shared_cells)){
   # other module's fit.
   tryCatch({
     
-    fit[[i]] <- lmerTest::lmer(formula,
+    fit[[i]] <- lme4::lmer(formula,
                            data = tab)
     
     suppressMessages({
@@ -193,7 +193,7 @@ for (i in seq_along(mcx_unique_cells)){
   # other module's fit.
   tryCatch({
     
-    fit[[j]] <- lmerTest::lmer(formula,
+    fit[[j]] <- lme4::lmer(formula,
                            data = tab)
     
     suppressMessages({
@@ -247,7 +247,7 @@ for (i in seq_along(sc_unique_cells)){
   # other module's fit.
   tryCatch({
 
-    fit[[j]] <- lmerTest::lmer(formula,
+    fit[[j]] <- lme4::lmer(formula,
                            data = tab)
 
     suppressMessages({
