@@ -405,7 +405,7 @@ class _ArchetypalAnalysisCompat(_ArchetypalAnalysis):
 # user, see header note above. Switching this back to
 # "microglia_subtypes" (or any other label set 07a/07b produces) is
 # safe to do later without touching anything on disk from this run.
-LABEL_SET = "discrete"
+LABEL_SET = "microglia_subtypes"
 
 # (tissue, region) combos -- "mcx"/"sc" tissue codes match
 # 04_spot_annotation.R's own tissue values. "whole" isn't a real
