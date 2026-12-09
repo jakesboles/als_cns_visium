@@ -18,7 +18,7 @@ suppressMessages({
 # lmerTest::lmer(). See that script's own header for the full root-cause
 # writeup (confirmed directly against emmeans's source) -- not repeated
 # here.
-# emm_options(lmerTest.limit = Inf)
+emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
@@ -124,7 +124,7 @@ for (cell in shared_cells) {
   # killing the whole run.
   tryCatch({
 
-    fit[[key]] <- lme4::lmer(formula, data = tab)
+    fit[[key]] <- lmerTest::lmer(formula, data = tab)
 
     suppressMessages({
       jt <- joint_tests(fit[[key]])
@@ -172,7 +172,7 @@ for (tissue_name in c("mcx", "sc")) {
 
     tryCatch({
 
-      fit[[key]] <- lme4::lmer(formula, data = tab)
+      fit[[key]] <- lmerTest::lmer(formula, data = tab)
 
       suppressMessages({
         jt <- joint_tests(fit[[key]])
@@ -223,7 +223,7 @@ for (cell in mcx_cells) {
 
   tryCatch({
 
-    fit[[key]] <- lme4::lmer(formula, data = tab)
+    fit[[key]] <- lmerTest::lmer(formula, data = tab)
 
     suppressMessages({
       jt <- joint_tests(fit[[key]])
