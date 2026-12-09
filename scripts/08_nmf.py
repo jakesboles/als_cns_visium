@@ -126,22 +126,25 @@
 # task, and not a directory-style exist_ok guard) is what makes this
 # safe under concurrency.
 #
-# Also per explicit user request: skipped run_colocation()'s own
-# per-section spatial PNG plotting entirely (previously confirmed from
-# an actual run to be a major chunk of each task's wall-clock time --
-# one plotnine figure rendered and saved per Visium section, per task,
-# for combos with dozens of sections -- and not something the user had
-# found useful even once). No monkeypatch needed: run_colocation()'s
-# spatial-plotting block is itself gated behind
-# `if export_args["scanpy_coords_name"] is not None:` for data without
-# scanpy's own `.uns['spatial']` (confirmed directly against
-# cell2location/run_colocation.py -- this is the actual branch taken
-# for this project's data, confirmed from a real log showing the
-# plotnine/`c2l_pl.plot_factor_spatial()` path, not `sc.pl.spatial()`),
-# so passing `export_args={'scanpy_coords_name': None, ...}` below
-# disables it cleanly through the library's own existing API, with no
-# effect on anything else in the function (confirmed by grepping for
-# every other use of that key -- there is none).
+# Per-section spatial PNG plotting -- DISABLED, then RE-ENABLED, per two
+# separate explicit user requests. Originally skipped entirely (one
+# plotnine figure rendered and saved per Visium section, per task, for
+# combos with dozens of sections) via `export_args={'scanpy_coords_name':
+# None, ...}` -- run_colocation()'s own spatial-plotting block is gated
+# behind `if export_args["scanpy_coords_name"] is not None:` for data
+# without scanpy's own `.uns['spatial']` (confirmed directly against
+# cell2location/run_colocation.py -- this is the actual branch taken for
+# this project's data, confirmed from a real log showing the plotnine/
+# `c2l_pl.plot_factor_spatial()` path, not `sc.pl.spatial()`), so passing
+# None there disabled it cleanly through the library's own existing API.
+# RE-ENABLED after two real full-array runs' sacct data (see jobs/
+# 08_nmf.sh's own --time history) showed per-task wall-clock cost
+# tracks n_fact itself, not this plotting step -- dropping it hadn't
+# actually been the speedup it looked like it might be -- and the user
+# wants these plots back to help pick a final n_fact when reviewing
+# results. `export_args` below no longer overrides `scanpy_coords_name`
+# at all, so run_colocation()'s own "spatial" default applies and this
+# block executes again, same plotnine fallback path as before.
 #
 # Cleaned up from a colleague's stale draft (hardcoded to motor
 # cortex/white matter only, with a commented-out alternative
@@ -556,13 +559,19 @@ n_obs_combo = adata_vis.obsm[cell_abundance_obsm].shape[0]
 n_var_combo = adata_vis.obsm[cell_abundance_obsm].shape[1]
 path_name = f"_ArchetypalAnalysisCompat_{n_obs_combo}locations_{n_var_combo}factors"
 combo_run_path = f"{results_folder}{path_name}/"
-# "spatial" deliberately dropped from this list -- with scanpy_coords_
-# name=None below, run_colocation() never reaches the code path that
-# would create or write into it at all anymore (see the export_args
-# comment at the run_colocation() call), so there's nothing to race on.
+# "spatial" RESTORED to this list -- previously dropped while spatial
+# plotting was disabled (scanpy_coords_name=None meant run_colocation()
+# never reached the code path that creates/writes into it, so there was
+# nothing to race on). Now that spatial plotting is re-enabled (see the
+# export_args comment at the run_colocation() call below), the original
+# directory-creation race this whole pre-creation block exists to fix
+# (point 2 in the header's "Three new correctness issues" writeup --
+# run_colocation()'s own os.makedirs() calls for its per-combo
+# subdirectory tree have no exist_ok=True) applies to this subfolder
+# again too, same as the other 8.
 for _sub in ("stability_plots", "predictive_accuracy", "factor_markers",
              "location_factors_mean", "cell_type_fractions_mean",
-             "cell_type_fractions_heatmap", "models", "anndata"):
+             "cell_type_fractions_heatmap", "models", "anndata", "spatial"):
     os.makedirs(f"{combo_run_path}{_sub}/", exist_ok=True)
 
 # See header note above (point 3) -- a real production run hit this on
@@ -616,13 +625,16 @@ res_dict, adata_vis = run_colocation(
     # explicit user request -- covers every plot this call still
     # produces (cell_type_factors/location_factors stability plots,
     # data_vs_posterior_mean, the cell_type_fractions_heatmap).
-    # scanpy_coords_name: None, not run_colocation()'s own "spatial"
-    # default -- per explicit user request, disables the per-section
-    # spatial PNG plotting entirely (see header note above for why: a
-    # real, substantial per-task runtime cost for plots that hadn't
-    # been opened even once). See header note above for exactly why
-    # this one parameter is sufficient with no monkeypatch needed.
-    export_args={'path': results_folder, 'plot_extension': 'png', 'scanpy_coords_name': None}
+    # scanpy_coords_name LEFT AT run_colocation()'s own "spatial" default
+    # (not overridden to None) -- RE-ENABLED, per explicit user request,
+    # after the per-(combo, n_fact) task redesign's real elapsed times
+    # (confirmed via sacct, see jobs/08_nmf.sh's own --time history)
+    # showed this per-section spatial plotting wasn't actually the
+    # driver of per-task wall-clock cost -- that cost tracks n_fact
+    # itself, not this plotting step -- and the user wants the plots
+    # back to help pick a final n_fact. See header note above for the
+    # full history of this toggle (disabled once, now re-enabled).
+    export_args={'path': results_folder, 'plot_extension': 'png'}
 )
 
 # adata_vis (the second item run_colocation() returns) is intentionally
