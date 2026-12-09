@@ -57,7 +57,7 @@ for (i in seq_along(mois)){
           plot.margin = margin(0, 0, 0, 0))
   save_figure(last_plot(),
               filename = paste0(plots_dir, "wgcna_module", i, "_kme_bars.pdf"),
-              height = 2, width = 1.25)
+              height = 2, width = 1)
 }
 
 # Make Seurat object ------------------------------------------------------
