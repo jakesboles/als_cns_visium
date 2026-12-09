@@ -115,7 +115,7 @@ for (cell in shared_cells) {
   tab <- rbind(mcx_ptdp %>% dplyr::select(all_of(cols)),
                sc_ptdp %>% dplyr::select(all_of(cols)))
 
-  formula <- as.formula(paste0("log1p(q05_", cell, ") ~ tissue * group * ptdp + log1p(total_estimated_cells_q05) + (1 | sample/code)"))
+  formula <- as.formula(paste0("log1p(q05_", cell, ") ~ tissue * group * ptdp + log1p(total_estimated_cells_q05) + (1 | sample/code) + (1 | sample:code:ptdp)"))
 
   # This is a saturated 2(tissue) x 2(group) x 2(ptdp) model -- a sparse
   # cell of that design (e.g. few sc/C9orf72/pTDP+ spots) can fail to
@@ -168,7 +168,7 @@ for (tissue_name in c("mcx", "sc")) {
 
     tab <- tissue_tab_full %>% dplyr::select(all_of(cols))
 
-    formula <- as.formula(paste0("log1p(q05_", cell, ") ~ group * ptdp + log1p(total_estimated_cells_q05) + (1 | sample)"))
+    formula <- as.formula(paste0("log1p(q05_", cell, ") ~ group * ptdp + log1p(total_estimated_cells_q05) + (1 | sample) + (1 | sample:ptdp)"))
 
     tryCatch({
 
@@ -219,7 +219,7 @@ for (cell in mcx_cells) {
 
   tab <- mcx_pga %>% dplyr::select(all_of(cols))
 
-  formula <- as.formula(paste0("log1p(q05_", cell, ") ~ pga + log1p(total_estimated_cells_q05) + (1 | sample)"))
+  formula <- as.formula(paste0("log1p(q05_", cell, ") ~ pga + log1p(total_estimated_cells_q05) + (1 | sample) + (1 | sample:pga)"))
 
   tryCatch({
 

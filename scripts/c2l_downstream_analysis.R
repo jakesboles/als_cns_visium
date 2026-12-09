@@ -132,7 +132,7 @@ for (i in seq_along(shared_cells)){
            compartment = factor(compartment, levels = sort(unique(compartment))),
            group = factor(group, levels = c("Control", "sALS", "C9orf72")))
   
-  formula <- as.formula(paste0("log1p(q05_", shared_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample/code)"))
+  formula <- as.formula(paste0("log1p(q05_", shared_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample/code) + (1 | sample:compartment)"))
   
   # One module failing to converge (or erroring outright, e.g. a module
   # with near-constant scores in some compartment) shouldn't kill every
@@ -186,7 +186,7 @@ for (i in seq_along(mcx_unique_cells)){
            compartment = factor(compartment, levels = sort(unique(compartment))),
            group = factor(group, levels = c("Control", "sALS", "C9orf72")))
   
-  formula <- as.formula(paste0("log1p(q05_", mcx_unique_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample)"))
+  formula <- as.formula(paste0("log1p(q05_", mcx_unique_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample/code) + (1 | sample:compartment)"))
   
   # One module failing to converge (or erroring outright, e.g. a module
   # with near-constant scores in some compartment) shouldn't kill every
@@ -240,7 +240,7 @@ for (i in seq_along(sc_unique_cells)){
            compartment = factor(compartment, levels = sort(unique(compartment))),
            group = factor(group, levels = c("Control", "sALS", "C9orf72")))
   
-  formula <- as.formula(paste0("log1p(q05_", sc_unique_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample)"))
+  formula <- as.formula(paste0("log1p(q05_", sc_unique_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample/code) + (1 | sample:compartment)"))
 
   # One module failing to converge (or erroring outright, e.g. a module
   # with near-constant scores in some compartment) shouldn't kill every
