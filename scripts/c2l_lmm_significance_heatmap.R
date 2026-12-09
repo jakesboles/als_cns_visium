@@ -106,9 +106,9 @@ annotate_joint_tests <- function(df, group_vars){
 group_jt <- read.csv(paste0(results_dir, "lmer_joint_tests_combined.csv")) %>%
   annotate_joint_tests(group_vars = "term")
 
-write.csv(group_jt,
-         file = paste0(results_dir, "lmer_joint_tests_annotated.csv"),
-         row.names = F)
+# write.csv(group_jt,
+#          file = paste0(results_dir, "lmer_joint_tests_annotated.csv"),
+#          row.names = F)
 
 # Cells ordered by their most significant term (smallest p_adj on top) --
 # same ordering convention als_cns_scrnaseq's figure2_wgcna_supp.R uses
@@ -130,8 +130,7 @@ p_group <- group_jt %>%
   scale_fill_gradient(low = "white", high = "firebrick", limits = c(0, NA)) +
   scale_y_discrete(limits = rev) +
   labs(x = NULL, y = NULL, fill = "Partial η²",
-      title = "C2L cell-type abundance ~ disease group",
-      caption = "*** p_adj<0.001  ** p_adj<0.01  * p_adj<0.05 (BH within term)") +
+      title = "C2L cell-type abundance ~ disease group") +
   theme_minimal() +
   theme(axis.text.x = element_text(angle = 45, hjust = 1),
        panel.grid = element_blank(),
@@ -156,9 +155,9 @@ pathology_jt <- read.csv(paste0(results_dir, "lmer_joint_tests_combined_by_patho
   dplyr::select(-matches("^neg_log10_p$")) %>% # recomputed fresh above/below -- see header note
   annotate_joint_tests(group_vars = c("feature", "term"))
 
-write.csv(pathology_jt,
-         file = paste0(results_dir, "lmer_joint_tests_annotated_by_pathology.csv"),
-         row.names = F)
+# write.csv(pathology_jt,
+#          file = paste0(results_dir, "lmer_joint_tests_annotated_by_pathology.csv"),
+#          row.names = F)
 
 cell_order_pathology <- pathology_jt %>%
   group_by(cell) %>%
@@ -175,8 +174,7 @@ p_pathology <- pathology_jt %>%
   scale_fill_gradient(low = "white", high = "firebrick", limits = c(0, NA)) +
   scale_y_discrete(limits = rev) +
   labs(x = NULL, y = NULL, fill = "Partial η²",
-      title = "C2L cell-type abundance ~ pathology feature status",
-      caption = "*** p_adj<0.001  ** p_adj<0.01  * p_adj<0.05 (BH within feature x term)") +
+      title = "C2L cell-type abundance ~ pathology feature status") +
   theme_minimal() +
   theme(axis.text.x = element_text(angle = 45, hjust = 1),
        panel.grid = element_blank(),
