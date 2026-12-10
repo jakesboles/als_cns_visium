@@ -59,11 +59,30 @@
 suppressMessages({
   library(tidyverse)
   library(lme4)
+  library(lmerTest)
   library(emmeans)
   library(multcomp)
   library(msigdbr)
   library(clusterProfiler)
 })
+
+# Fit with lmerTest::lmer() (below), not plain lme4::lmer() -- rectifies
+# a deliberate inconsistency with c2l_downstream_analysis.R/c2l_by_
+# pathology.R, per explicit user request to use one consistent modeling
+# approach throughout the project. With thousands of spots per module
+# fit, plain lme4::lmer() gives joint_tests() no Satterthwaite/Kenward-
+# Roger df to draw on, so it silently falls back to asymptotic (Wald)
+# inference -- df2 = Inf for every term, which mathematically zeroes
+# out partial eta-squared ((df1*F)/(df1*F+df2)) regardless of the true
+# effect. lmerTest::lmer() attaches a real Satterthwaite approximation
+# that emmeans picks up automatically. See c2l_downstream_analysis.R's
+# own header for the full two-round diagnosis of this (the lmerTest
+# switch alone wasn't enough either -- emmeans also has a hard-coded
+# emm_options() default, lmerTest.limit = 3000, checked against the
+# model's own observation count independent of which lmer() built the
+# fit) -- not re-derived here, since this script's own module-score
+# fits are on the same spot population, at the same N scale.
+emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
@@ -87,7 +106,8 @@ color <- str_remove_all(cols, "_UCell_kNN")
 fit <- vector("list", length(cols))
 emm <- vector("list", length(cols))
 stats <- vector("list", length(cols))
-names(fit) <- names(emm) <- names(stats) <- color
+joint_tests_list <- vector("list", length(cols))
+names(fit) <- names(emm) <- names(stats) <- names(joint_tests_list) <- color
 
 for (i in seq_along(cols)){
 
@@ -101,8 +121,12 @@ for (i in seq_along(cols)){
   # other module's fit.
   tryCatch({
 
-    fit[[i]] <- lme4::lmer(active_col ~ group * compartment + (1 | sample/code),
-                           data = df)
+    # (1 | sample:compartment) added alongside (1 | sample/code), per
+    # explicit user request to match c2l_downstream_analysis.R's own
+    # shared-cells formula exactly (same cross-compartment design) --
+    # not a new design decision made here.
+    fit[[i]] <- lmerTest::lmer(active_col ~ group * compartment + (1 | sample/code) + (1 | sample:compartment),
+                               data = df)
 
     suppressMessages({
       jt <- joint_tests(fit[[i]])
@@ -111,9 +135,15 @@ for (i in seq_along(cols)){
       emm[[i]] <- emmeans(fit[[i]], pairwise ~ group | compartment)
     })
 
-    write.csv(as.data.frame(jt),
+    jt_df <- as.data.frame(jt)
+
+    write.csv(jt_df,
               file = paste0(results_dir, color[i], "_lmer_joint_tests_2pct.csv"),
               row.names = F)
+
+    joint_tests_list[[i]] <- jt_df %>%
+      dplyr::rename("term" = "model term") %>%
+      mutate(module = color[i])
 
     stats[[i]] <- multcomp::cld(emm[[i]], Letters = letters) %>%
       mutate(.group = str_remove_all(.group, " ")) %>%
@@ -137,6 +167,18 @@ stats_df <- list_rbind(compact(stats))
 
 write.csv(stats_df,
           file = paste0(results_dir, "lmer_group_comparisons_2pct.csv"),
+          row.names = F)
+
+# Combined module x term joint-tests table -- added alongside the
+# already-existing per-module CSVs above (kept, not removed -- nothing
+# else in this repo reads them, but no reason to drop working output),
+# matching c2l_downstream_analysis.R's own combined-table pattern
+# (list_rbind() + rename "model term" -> "term") so this script's
+# output is directly comparable in shape, not just in df method.
+joint_tests_df <- list_rbind(compact(joint_tests_list))
+
+write.csv(joint_tests_df,
+          file = paste0(results_dir, "lmer_joint_tests_combined_2pct.csv"),
           row.names = F)
 
 message("Plotting module expression by group and compartment")
