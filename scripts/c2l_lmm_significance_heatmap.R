@@ -122,6 +122,7 @@ cell_order <- group_jt %>%
 term_order <- unique(group_jt$term)
 
 p_group <- group_jt %>%
+  filter(term != "total_estimated_cells_q05") %>%
   mutate(cell = factor(cell, levels = cell_order),
         term = factor(term, levels = term_order)) %>%
   ggplot(aes(x = term, y = cell)) +
@@ -166,6 +167,7 @@ cell_order_pathology <- pathology_jt %>%
   pull(cell)
 
 p_pathology <- pathology_jt %>%
+  filter(term != "total_estimated_cells_q05") %>%
   mutate(cell = factor(cell, levels = cell_order_pathology)) %>%
   ggplot(aes(x = term, y = cell)) +
   geom_tile(aes(fill = eta_sq_partial), color = "black", linewidth = 0.2) +
