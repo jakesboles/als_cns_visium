@@ -1,5 +1,5 @@
 # Downstream of wgcna_consensus_analysis.R: turns its already-saved
-# lmer_joint_tests_combined_2pct.csv (module x term omnibus tests from the
+# lmer_joint_tests_combined.csv (module x term omnibus tests from the
 # active_col ~ group * compartment + (1 | sample/code) +
 # (1 | sample:compartment) fit, one row per module per term) into a
 # significance heatmap (module x model term, fill = partial eta-squared,
@@ -9,6 +9,21 @@
 # equivalent so module-level group/compartment/group:compartment effects
 # don't have to be read off dozens of per-module console printouts or the
 # raw joint-tests CSV by hand.
+#
+# NO `_2pct` SUFFIX: the user has confirmed directly that the `_2pct` run
+# of wgcna_consensus.R/wgcna_consensus_analysis.R (pe > 0.02 gene-detection-
+# rate threshold) was a one-off test, not the production run this project
+# is actually using -- so this script (like wgcna_consensus_analysis.R's
+# own most recent direct-to-main edit, "Cleaned mentions of 2pct") reads
+# and writes the canonical, non-suffixed file names. wgcna_consensus.R
+# ITSELF still hardcodes `_2pct` on every path it writes as of this
+# writing (not touched by that same edit) -- flagged, not fixed here,
+# since this script only reads wgcna_consensus_analysis.R's output and
+# that script wasn't asked to be changed. If wgcna_consensus.R is ever
+# rerun as currently committed, it will again produce only
+# `module_scores_ucell_2pct.csv`/`modules_2pct.csv`, not the non-suffixed
+# files wgcna_consensus_analysis.R (and therefore this script,
+# transitively) now expects.
 #
 # Modeled directly on c2l_lmm_significance_heatmap.R's own current state
 # (read from this repo's latest main, including the user's own two direct
@@ -56,9 +71,9 @@
 # for its disease-group analysis -- not independently re-decided here.
 #
 # Reads ONLY the already-saved combined joint-tests CSV, not the much
-# heavier lmer_fits_2pct.rds/lmer_emm_2pct.rds objects -- F.ratio/df1/df2
-# alone are enough to derive everything needed, no lme4/lmerTest/emmeans
-# reload required. No SLURM job wrapper, matching
+# heavier lmer_fits.rds/lmer_emm.rds objects -- F.ratio/df1/df2 alone are
+# enough to derive everything needed, no lme4/lmerTest/emmeans reload
+# required. No SLURM job wrapper, matching
 # c2l_lmm_significance_heatmap.R's/dataset_overview_figs.R's/figure3_*.R's
 # own precedent for plotting-only scripts that read already-saved output.
 #
@@ -97,11 +112,11 @@ annotate_joint_tests <- function(df, group_vars){
 
 # WGCNA module expression ~ group * compartment ------------------------------
 
-module_jt <- read.csv(paste0(results_dir, "lmer_joint_tests_combined_2pct.csv")) %>%
+module_jt <- read.csv(paste0(results_dir, "lmer_joint_tests_combined.csv")) %>%
   annotate_joint_tests(group_vars = "term")
 
 # write.csv(module_jt,
-#          file = paste0(results_dir, "lmer_joint_tests_annotated_2pct.csv"),
+#          file = paste0(results_dir, "lmer_joint_tests_annotated.csv"),
 #          row.names = F)
 
 # Modules ordered by their most significant term (smallest p_adj on top) --
@@ -132,7 +147,7 @@ p_module <- module_jt %>%
        plot.caption = element_text(size = 7))
 
 ggsave(p_module,
-      filename = paste0(results_dir, "lmer_significance_heatmap_2pct.png"),
+      filename = paste0(results_dir, "lmer_significance_heatmap.png"),
       units = "in", dpi = 300,
       height = 0.25 * length(module_order) + 1.5,
       width = 0.6 * length(term_order) + 2.5)
