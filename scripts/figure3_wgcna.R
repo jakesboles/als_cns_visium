@@ -42,7 +42,7 @@ for (i in seq_along(mois)){
     scale_x_continuous(expand = c(0, 0),
                        n.breaks = 4) + 
     labs(x = "kME") +
-    ggtitle(paste0(moi_names[i])) +
+    ggtitle(paste0("ALS spatial module ", i)) +
     theme_linedraw() + 
     theme_als_project(title_size = 7) +
     theme(axis.title.y = element_blank(),
@@ -57,7 +57,7 @@ for (i in seq_along(mois)){
           plot.margin = margin(0, 0, 0, 0))
   save_figure(last_plot(),
               filename = paste0(plots_dir, "wgcna_module", i, "_kme_bars.pdf"),
-              height = 2, width = 1)
+              height = 2, width = 0.9)
 }
 
 # Make Seurat object ------------------------------------------------------
@@ -183,7 +183,7 @@ for (i in seq_along(mois)){
           plot.title = element_text(margin = margin(b = 1, "cm")))
   save_figure(p,
               filename = paste0(plots_dir, "wgcna_module", i, "_expression.pdf"),
-              height = 2, width = 2.5)
+              height = 2, width = 2.35)
 }
 
 # ORA results -------------------------------------------------------------
