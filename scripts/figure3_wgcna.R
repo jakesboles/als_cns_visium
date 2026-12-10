@@ -17,8 +17,8 @@ in_dir <- paste0("results/wgcna_consensus/")
 
 plots_dir <- "figures/supp5/"
 
-mois <- c("blue", "green", "yellow")
-moi_names <- c("ALS module 1", "ALS module 2", "Immune module")
+mois <- c("brown", "green", "yellow")
+moi_names <- c("ALS module 1", "ALS module 2", "ALS module 3")
 # moi_colors <- c("#3B3B98", "#8C510A")
 moi_colors <- mois
 
@@ -188,7 +188,7 @@ for (i in seq_along(mois)){
 
 # ORA results -------------------------------------------------------------
 
-wrap_n <- c(32, 22, 23)
+wrap_n <- c(20, 22, 23)
 
 for (i in seq_along(mois)){
   
