@@ -93,7 +93,7 @@ results_dir <- "results/wgcna_consensus/"
 
 message("Reading in module UCell scores")
 
-scores <- read.csv(paste0(results_dir, "module_scores_ucell_2pct.csv"))
+scores <- read.csv(paste0(results_dir, "module_scores_ucell.csv"))
 
 scores <- scores %>%
   mutate(compartment = paste0(tissue, "_", region),
@@ -138,7 +138,7 @@ for (i in seq_along(cols)){
     jt_df <- as.data.frame(jt)
 
     write.csv(jt_df,
-              file = paste0(results_dir, color[i], "_lmer_joint_tests_2pct.csv"),
+              file = paste0(results_dir, color[i], "_lmer_joint_tests.csv"),
               row.names = F)
 
     joint_tests_list[[i]] <- jt_df %>%
@@ -159,14 +159,14 @@ for (i in seq_along(cols)){
 message("Saving model objects and comparison table")
 
 saveRDS(fit,
-        file = paste0(data_dir, "lmer_fits_2pct.rds"))
+        file = paste0(data_dir, "lmer_fits.rds"))
 saveRDS(emm,
-        file = paste0(data_dir, "lmer_emm_2pct.rds"))
+        file = paste0(data_dir, "lmer_emm.rds"))
 
 stats_df <- list_rbind(compact(stats))
 
 write.csv(stats_df,
-          file = paste0(results_dir, "lmer_group_comparisons_2pct.csv"),
+          file = paste0(results_dir, "lmer_group_comparisons.csv"),
           row.names = F)
 
 # Combined module x term joint-tests table -- added alongside the
@@ -178,7 +178,7 @@ write.csv(stats_df,
 joint_tests_df <- list_rbind(compact(joint_tests_list))
 
 write.csv(joint_tests_df,
-          file = paste0(results_dir, "lmer_joint_tests_combined_2pct.csv"),
+          file = paste0(results_dir, "lmer_joint_tests_combined.csv"),
           row.names = F)
 
 message("Plotting module expression by group and compartment")
@@ -186,12 +186,12 @@ message("Plotting module expression by group and compartment")
 p <- stats_df %>%
   ggplot(aes(x = compartment,
              y = emmean)) +
-  geom_crossbar(aes(ymin = asymp.LCL,
-                    ymax = asymp.UCL,
+  geom_crossbar(aes(ymin = lower.CL,
+                    ymax = upper.CL,
                     fill = group),
                 position = position_dodge(width = 1)) +
   geom_text(aes(label = .group,
-                y = (asymp.UCL + emmean) / 2,
+                y = (upper.CL + emmean) / 2,
                 group = group),
             position = position_dodge(width = 1)) +
   scale_fill_manual(values = c("dodgerblue1", "magenta1", "chartreuse1")) +
@@ -206,7 +206,7 @@ p <- stats_df %>%
         strip.text = element_text(color = "white", face = "bold"),
         strip.background = element_rect(fill = "black"))
 ggsave(p,
-       filename = paste0(results_dir, "lmer_stats_overview_2pct.png"),
+       filename = paste0(results_dir, "lmer_stats_overview.png"),
        units = "in", dpi = 600,
        height = length(cols) * 0.9,
        width = length(cols) * 1.2)
@@ -230,7 +230,7 @@ t2g <- rbind(go_t2g, m_t2g)
 
 message("Reading in modules")
 
-modules <- read.csv(paste0(results_dir, "modules_2pct.csv"))
+modules <- read.csv(paste0(results_dir, "modules.csv"))
 
 background <- modules$gene_name %>% unique()
 
@@ -255,7 +255,7 @@ for (j in seq_along(module_names)){
                    universe = background)
 
     write.csv(as.data.frame(em@result),
-              file = paste0(results_dir, module_names[j], "_ora_2pct.csv"))
+              file = paste0(results_dir, module_names[j], "_ora.csv"))
 
     if (nrow(em@result) > 0 && min(em@result$p.adjust) < 0.05){
       p <- dotplot(em,
@@ -264,7 +264,7 @@ for (j in seq_along(module_names)){
                    color = "p.adjust",
                    size = "GeneRatio")
       ggsave(p,
-             filename = paste0(results_dir, module_names[j], "_ora_2pct.png"),
+             filename = paste0(results_dir, module_names[j], "_ora.png"),
              units = "in", dpi = 600,
              height = 10, width = 8)
     }
