@@ -18,11 +18,13 @@ suppressMessages({
 # directly with spot count rather than effect magnitude. lmerTest::lmer()
 # attaches a real Satterthwaite df approximation to the fit, which
 # emmeans picks up automatically, giving joint_tests() genuine finite df2
-# and making the eta-squared conversion below meaningful. Note: this
-# makes this script's df method inconsistent with
-# wgcna_consensus_analysis.R, which still fits with plain lme4::lmer() --
-# that script's module scores aren't bottlenecked on this same issue
-# (not revisited here; flag if parity ever matters).
+# and making the eta-squared conversion below meaningful. NOTE: this
+# script's df method was once deliberately left inconsistent with
+# wgcna_consensus_analysis.R (which fit with plain lme4::lmer(), no
+# Satterthwaite) -- that inconsistency has since been rectified, per
+# explicit user request for one consistent modeling approach throughout
+# the project: wgcna_consensus_analysis.R now also fits with
+# lmerTest::lmer() + emm_options(lmerTest.limit = Inf), same as here.
 #
 # df2 was STILL Inf even after the lmerTest switch above -- root cause,
 # confirmed directly against emmeans's own source (cloned rvlenth/emmeans):

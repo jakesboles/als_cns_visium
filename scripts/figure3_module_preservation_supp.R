@@ -77,9 +77,28 @@
 # - Both LMMs (existing and newly-fit) use the identical formula
 #   wgcna_consensus_analysis.R already established for this project's
 #   consensus WGCNA: active_module ~ group * compartment +
-#   (1 | sample/code), restricted to region %in% c("GM", "WM") (the
-#   domain the Visium consensus network itself was built on). This is
-#   a reused, not a new, modeling decision.
+#   (1 | sample/code) + (1 | sample:compartment), restricted to
+#   region %in% c("GM", "WM") (the domain the Visium consensus network
+#   itself was built on). This is a reused, not a new, modeling
+#   decision. UPDATED alongside wgcna_consensus_analysis.R, per explicit
+#   user request for one consistent modeling approach throughout the
+#   project: both the formula's (1 | sample:compartment) term and the
+#   lmerTest::lmer()/emm_options(lmerTest.limit = Inf) switch below are
+#   mirrored from that script (which itself now mirrors
+#   c2l_downstream_analysis.R -- see each script's own header for the
+#   full chain). The RIGHT network's fits are read back from
+#   wgcna_consensus_analysis.R's own already-updated lmer_fits.rds, so
+#   they automatically carry this change; only the LEFT network's
+#   fit_module() needed editing directly, below.
+# - STALE-CACHE RISK, flagged rather than silently handled: this script
+#   caches its own fit results to data_dir/module_preservation_lmm.csv
+#   and .../module_preservation_joint_tests.csv (see the file.exists()
+#   check below) and reuses them on a rerun rather than refitting. Any
+#   copy of those two files already on disk from BEFORE this formula/
+#   lmerTest change was made reflects the OLD (plain lme4::lmer(), no
+#   Satterthwaite) fit and will be silently reused as-is -- this script
+#   has no version-tagging on that cache to detect the mismatch. Delete
+#   both files before the next real run if they predate this change.
 # - "ALS-associated" = joint_tests() omnibus "group" term, BH-adjusted
 #   within each network, same definition as the template; used only to
 #   bold module labels here, not to filter them out.
@@ -87,19 +106,36 @@
 #   matched "ALS module 1/2" naming) -- this is a first pass, so module
 #   labels are just their plain hdWGCNA color names.
 #
-# Interactive, not a SLURM job -- both per-module lmer() fits are cheap
-# (one random-intercept model per module on a few thousand spots, not
-# the expensive emm_options(lmerTest.limit = Inf) Satterthwaite path
-# c2l_downstream_analysis.R needed), and everything else here is reading
-# already-saved CSVs/RDS and drawing a plot.
+# NO LONGER "interactive, cheap" -- this used to be true (plain
+# lme4::lmer(), no Satterthwaite), but now that fit_module() also raises
+# emm_options(lmerTest.limit = Inf) (see above), the LEFT network's
+# fresh per-module fits go through the same expensive real Satterthwaite
+# computation c2l_downstream_analysis.R needed a batch job for, on a
+# comparable spot count. See jobs/figure3_module_preservation_supp.sh
+# (new wrapper added alongside this change, same starting-point sizing
+# as jobs/c2l_downstream_analysis.sh/jobs/wgcna_consensus_analysis.sh,
+# not independently measured). Everything else here (gene overlap,
+# NetRep preservation read, the bipartite plot itself) is still cheap.
 
 suppressMessages({
   library(tidyverse)
   library(ggplot2)
   library(lme4)
+  library(lmerTest)
   library(emmeans)
   library(scales)
 })
+
+# emm_options(lmerTest.limit = Inf): same fix as c2l_downstream_
+# analysis.R/wgcna_consensus_analysis.R -- without this, emmeans falls
+# back to asymptotic (df2 = Inf) inference above 3000 observations per
+# model regardless of fitting with lmerTest::lmer(), which (per the
+# eta-squared-collapse reasoning documented in both of those scripts'
+# own headers) would make this script's own joint_tests() p-values --
+# the als_status BH-adjusted bolding call below -- unreliable the same
+# way, even though the raw per-contrast t-statistics driving node fill
+# aren't themselves computed from df2.
+emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
@@ -130,7 +166,17 @@ networks <- list(
   microglia_sc_consensus = list(
     modules_file = "/projects/b1169/boles/als_cns_scrnaseq/results/wgcna_consensus/Microglia/modules.csv",
     scores_file = "results/wgcna_cross_modality/module_scores_ucell.csv",
-    existing_fits_file = ,
+    existing_fits_file = NA, # real bug fix -- this was a bare empty argument
+    # (`existing_fits_file = ,`), which is a genuine syntax error in a
+    # list() call (R evaluates list() arguments, and an empty one raises
+    # "argument is empty"/"missing, with no default" -- unlike alist()'s
+    # deliberate missing-argument support). Found while editing this
+    # list for the lmerTest change below; not something this session
+    # introduced (the file had already changed on disk since this
+    # session last read it), restored to NA to match
+    # !is.na(net_info$existing_fits_file) immediately below, which
+    # already expects exactly this sentinel for "no existing fit, fit
+    # fresh."
     label = "Microglia (scRNAseq)\nscored on Visium"
   ),
   visium_consensus = list(
@@ -156,7 +202,11 @@ lmm_file <- paste0(data_dir, "module_preservation_lmm.csv")
 joint_file <- paste0(data_dir, "module_preservation_joint_tests.csv")
 
 fit_module <- function(df){
-  lme4::lmer(active_module ~ group * compartment + (1 | sample/code), data = df)
+  # lmerTest::lmer(), not plain lme4::lmer(), + the added
+  # (1 | sample:compartment) term -- matches wgcna_consensus_analysis.R's
+  # own updated formula exactly (see header note above for the full
+  # reasoning chain back to c2l_downstream_analysis.R).
+  lmerTest::lmer(active_module ~ group * compartment + (1 | sample/code) + (1 | sample:compartment), data = df)
 }
 
 summarize_fit <- function(fit, net, module){
