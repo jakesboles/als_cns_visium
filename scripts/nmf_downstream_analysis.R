@@ -144,6 +144,15 @@ for (tissue in names(TISSUE_CONFIG)) {
   # Both GM and WM, all 3 groups -- the comparison being asked about, no
   # filtering needed (08_nmf.py already restricted "whole" to GM/WM before
   # this script ever reads the output).
+  
+  eps <- 1e-4                 # clamp for qlogis(); donor means rarely get near it
+  min_region_weight <- 0.001   # a region counts as "present" if its across-donor mean >= this
+  
+  agg <- full %>%
+    group_by(sample, group, region) %>%
+    summarize(n_spots = n(),
+              across(all_of(factor_ids), mean),
+              .groups = "drop")
 
   fit_gr <- vector("list", length(factor_ids))
   emm_gr <- vector("list", length(factor_ids))
@@ -154,39 +163,54 @@ for (tissue in names(TISSUE_CONFIG)) {
   for (fid in factor_ids) {
     message(paste0(combo, " group x region: factor ", fid))
 
-    df <- full %>%
-      dplyr::rename(weight = all_of(fid)) %>%
-      dplyr::select(sample, region, group, weight)
+    df <- agg %>%
+      transmute(sample, group, region, n_spots,
+                w = .data[[fid]],
+                y = qlogis(pmin(pmax(w, eps), 1 - eps)))
+    
+    n_clamped <- sum(df$w < eps | df$w > 1 - eps)
+    if (n_clamped > 0) message("  ", n_clamped, " donor x region mean(s) clamped at eps")
 
-    # One factor's model failing (or not converging) shouldn't kill every
-    # other factor's fit.
+    present <- df %>%
+      group_by(region) %>%
+      summarize(m = mean(w), .groups = "drop") %>%
+      filter(m >= min_region_weight) %>%
+      pull(region) %>%
+      as.character()
+    
     tryCatch({
-
-      fit_gr[[fid]] <- glmmTMB(weight ~ group * region + (1 | sample) + (1 | sample:region),
-                               data = df, family = ordbeta())
-
-      if (!isTRUE(fit_gr[[fid]]$sdr$pdHess)) {
-        stop("non-positive-definite Hessian (likely non-convergence)")
+      
+      if (length(present) == 2) {
+        fit <- lmerTest::lmer(y ~ group * region + (1 | sample), data = df)
+        spec <- pairwise ~ group | region
+      } else if (length(present) == 1) {
+        message("  only present in ", present, " -- testing group within ", present)
+        df <- df %>% filter(region == present)
+        fit <- lm(y ~ group, data = df)   # one row per donor: no random effect left
+        spec <- pairwise ~ group
+      } else {
+        stop("mean weight below min_region_weight in both regions")
       }
-
-      suppressMessages({
-        jt <- joint_tests(fit_gr[[fid]])
-        print(jt)
-
-        emm_gr[[fid]] <- emmeans(fit_gr[[fid]], pairwise ~ group | region, type = "response")
-      })
-
+      fit_gr[[fid]] <- fit
+      
+      jt <- joint_tests(fit)
+      print(jt)
+      
+      # Tell emmeans the response is logit-transformed so type = "response"
+      # back-transforms to the weight scale.
+      rg <- update(ref_grid(fit), tran = "logit")
+      emm_gr[[fid]] <- emmeans(rg, spec, type = "response")
+      
       jt_gr[[fid]] <- as.data.frame(jt) %>%
-        dplyr::rename("term" = "model term") %>%
-        mutate(factor = fid)
-
-      stats_gr[[fid]] <- multcomp::cld(emm_gr[[fid]], Letters = letters) %>%
-        mutate(.group = str_remove_all(.group, " ")) %>%
-        mutate(factor = fid)
-
+        dplyr::rename(term = `model term`) %>%
+        mutate(factor = fid, regions_tested = paste(present, collapse = "+"))
+      
+      stats_gr[[fid]] <- multcomp::cld(emm_gr[[fid]]$emmeans, Letters = letters) %>%
+        as.data.frame() %>%
+        mutate(.group = str_remove_all(.group, " "), factor = fid)
+      
     }, error = function(e) {
-      message(paste0("  Skipping ", fid, " -- glmmTMB/emmeans failed: ",
-                     conditionMessage(e)))
+      message("  Skipping ", fid, " -- ", conditionMessage(e))
     })
   }
 
@@ -205,10 +229,8 @@ for (tissue in names(TISSUE_CONFIG)) {
             row.names = F)
 
   # Pathology: pTDP (sALS/C9orf72 only, both tissues), pGA (mcx/C9orf72 only) -
-  # GM only, same restriction as c2l_by_pathology.R/deseq2_by_pathology.R.
-
-  gm_only <- full %>% filter(region == "GM")
-
+  # GM only, same restriction as c2l_by_pathology.R/deseq2_by_pathology.R
+  
   path_keys <- c(paste0("ptdp_", factor_ids),
                  if (tissue == "mcx") paste0("pga_", factor_ids))
 
@@ -217,98 +239,104 @@ for (tissue in names(TISSUE_CONFIG)) {
   stats_path <- vector("list", length(path_keys))
   jt_path <- vector("list", length(path_keys))
   names(fit_path) <- names(emm_path) <- names(stats_path) <- names(jt_path) <- path_keys
-
+  
+  ptdp_agg <- full %>%
+    filter(region == "GM" & group %in% c("sALS", "C9orf72")) %>%
+    mutate(group = droplevels(group),
+           ptdp = factor(ptdp, 
+                         levels = c("False", "True"),
+                         labels = c(FALSE, TRUE))) %>%
+    group_by(sample, group, ptdp) %>%
+    summarize(n_spots = n(), 
+              across(all_of(factor_ids), mean), 
+              .groups = "drop") %>%
+    filter(n_spots >= 10)
+  
   # pTDP: Controls have zero pTDP+ spots (pTDP-43 pathology is ALS-specific)
   # and can't enter a model where ptdp is a fixed effect -- group filtered
   # to {sALS, C9orf72}, kept as two distinct levels (not merged into one
   # "ALS" group), same reasoning as c2l_by_pathology.R.
-  ptdp_df <- gm_only %>%
-    filter(group %in% c("sALS", "C9orf72")) %>%
-    mutate(group = factor(group, levels = c("sALS", "C9orf72")),
-           ptdp = factor(ptdp, levels = c(FALSE, TRUE)))
 
   for (fid in factor_ids) {
     key <- paste0("ptdp_", fid)
-    message(paste0(combo, " ptdp: factor ", fid))
-
-    df <- ptdp_df %>%
-      dplyr::rename(weight = all_of(fid)) %>%
-      dplyr::select(sample, group, ptdp, weight)
-
+    message(paste0(combo, " ptdp (donor means): factor ", fid))
+    
+    df <- ptdp_agg %>%
+      transmute(sample, group, ptdp,
+                w = .data[[fid]],
+                y = qlogis(pmin(pmax(w, eps), 1 - eps)))
+    
     tryCatch({
-
-      fit_path[[key]] <- glmmTMB(weight ~ group * ptdp + (1 | sample) + (1 | sample:ptdp),
-                                 data = df, family = ordbeta())
-
-      if (!isTRUE(fit_path[[key]]$sdr$pdHess)) {
-        stop("non-positive-definite Hessian (likely non-convergence)")
-      }
-
-      suppressMessages({
-        jt <- joint_tests(fit_path[[key]])
-        print(jt)
-
-        emm_path[[key]] <- emmeans(fit_path[[key]], pairwise ~ ptdp | group, type = "response")
-      })
-
+      if (nlevels(droplevels(df$ptdp)) < 2) stop("ptdp has < 2 levels after filtering")
+      
+      fit_path[[key]] <- lmerTest::lmer(y ~ group * ptdp + (1 | sample), data = df)
+      
+      jt <- joint_tests(fit_path[[key]])
+      print(jt)
+      
+      rg <- update(ref_grid(fit_path[[key]]), tran = "logit")
+      emm_path[[key]] <- emmeans(rg, pairwise ~ ptdp | group, type = "response")
+      
       jt_path[[key]] <- as.data.frame(jt) %>%
-        dplyr::rename("term" = "model term") %>%
+        dplyr::rename(term = `model term`) %>%
         mutate(factor = fid, feature = "ptdp")
-
-      stats_path[[key]] <- multcomp::cld(emm_path[[key]], Letters = letters) %>%
-        mutate(.group = str_remove_all(.group, " ")) %>%
-        mutate(factor = fid, feature = "ptdp")
-
+      
+      stats_path[[key]] <- multcomp::cld(emm_path[[key]]$emmeans, Letters = letters) %>%
+        as.data.frame() %>%
+        mutate(.group = str_remove_all(.group, " "), factor = fid, feature = "ptdp")
+      
     }, error = function(e) {
-      message(paste0("  Skipping ", fid, " -- glmmTMB/emmeans failed: ",
-                     conditionMessage(e)))
+      message("  Skipping ", fid, " -- ", conditionMessage(e))
     })
   }
-
+  
   # pGA: mcx only, C9orf72 only -- pGA is specific to the C9orf72 repeat
   # expansion, and there's no sc_pga Halo annotation category yet, same
   # reasoning as c2l_by_pathology.R.
   if (tissue == "mcx") {
-
-    pga_df <- gm_only %>%
-      filter(group == "C9orf72") %>%
-      mutate(pga = factor(pga, levels = c(FALSE, TRUE)))
+    
+    pga_agg <- full %>%
+      filter(region == "GM" & group %in% c("C9orf72")) %>%
+      mutate(group = droplevels(group),
+             pga = factor(pga, 
+                           levels = c("False", "True"),
+                           labels = c(FALSE, TRUE))) %>%
+      group_by(sample, group, pga) %>%
+      summarize(n_spots = n(), 
+                across(all_of(factor_ids), mean), 
+                .groups = "drop") %>%
+      filter(n_spots >= 10)
 
     for (fid in factor_ids) {
       key <- paste0("pga_", fid)
-      message(paste0(combo, " pga: factor ", fid))
-
-      df <- pga_df %>%
-        dplyr::rename(weight = all_of(fid)) %>%
-        dplyr::select(sample, pga, weight)
-
+      message(paste0(combo, " pga (donor means): factor ", fid))
+      
+      df <- pga_agg %>%
+        transmute(sample, group, pga,
+                  w = .data[[fid]],
+                  y = qlogis(pmin(pmax(w, eps), 1 - eps)))
+      
       tryCatch({
-
-        fit_path[[key]] <- glmmTMB(weight ~ pga + (1 | sample) + (1 | sample:pga),
-                                   data = df, family = ordbeta())
-
-        if (!isTRUE(fit_path[[key]]$sdr$pdHess)) {
-          stop("non-positive-definite Hessian (likely non-convergence)")
-        }
-
-        suppressMessages({
-          jt <- joint_tests(fit_path[[key]])
-          print(jt)
-
-          emm_path[[key]] <- emmeans(fit_path[[key]], pairwise ~ pga, type = "response")
-        })
-
+        if (nlevels(droplevels(df$pga)) < 2) stop("pga has < 2 levels after filtering")
+        
+        fit_path[[key]] <- lmerTest::lmer(y ~ pga + (1 | sample), data = df)
+        
+        jt <- joint_tests(fit_path[[key]])
+        print(jt)
+        
+        rg <- update(ref_grid(fit_path[[key]]), tran = "logit")
+        emm_path[[key]] <- emmeans(rg, pairwise ~ pga , type = "response")
+        
         jt_path[[key]] <- as.data.frame(jt) %>%
-          dplyr::rename("term" = "model term") %>%
+          dplyr::rename(term = `model term`) %>%
           mutate(factor = fid, feature = "pga")
-
-        stats_path[[key]] <- multcomp::cld(emm_path[[key]], Letters = letters) %>%
-          mutate(.group = str_remove_all(.group, " ")) %>%
-          mutate(factor = fid, feature = "pga")
-
+        
+        stats_path[[key]] <- multcomp::cld(emm_path[[key]]$emmeans, Letters = letters) %>%
+          as.data.frame() %>%
+          mutate(.group = str_remove_all(.group, " "), factor = fid, feature = "pga")
+        
       }, error = function(e) {
-        message(paste0("  Skipping ", fid, " -- glmmTMB/emmeans failed: ",
-                       conditionMessage(e)))
+        message("  Skipping ", fid, " -- ", conditionMessage(e))
       })
     }
   }
