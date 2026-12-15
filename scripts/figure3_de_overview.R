@@ -7,6 +7,7 @@ library(reshape2)
 library(paletteer)
 library(ggbeeswarm)
 library(ggrastr)
+library(scales)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
@@ -134,6 +135,11 @@ save_figure(last_plot(),
 # via ggrepel, colored to match their sig_group so a labeled gene's color
 # still says which comparison(s) it's significant in.
 
+plots_dir <- paste0(plots_dir0, "supp5/")
+dir.create(plots_dir,
+           showWarnings = F,
+           recursive = T)
+
 plot_fc_scatter <- function(compartment_1, contrast_1, compartment_2, contrast_2,
                             label_1 = paste(compartment_1, contrast_1),
                             label_2 = paste(compartment_2, contrast_2),
@@ -171,51 +177,58 @@ plot_fc_scatter <- function(compartment_1, contrast_1, compartment_2, contrast_2
   # both), rather than always favoring whichever comparison happens to have
   # larger fold changes overall.
   label_df <- df %>%
-    filter(sig_group == "Both") %>%
+    # filter(sig_group == "Both") %>%
     mutate(dist = sqrt(log2FoldChange_1^2 + log2FoldChange_2^2)) %>%
-    slice_max(dist, n = label_n, with_ties = F)
+    group_by(sig_group) %>%
+    slice_max(dist, n = label_n) %>%
+    ungroup()
 
   ggplot(df, aes(x = log2FoldChange_1, y = log2FoldChange_2, color = sig_group)) +
-    geom_point() +
+    ggrastr::rasterize(
+      geom_point(size = 0.5),
+      dpi = 1600) +
     geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
     geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
     geom_label_repel(data = label_df,
                     aes(label = X, color = sig_group),
-                    size = 2, show.legend = F, max.overlaps = Inf) +
+                    size = 4/.pt, show.legend = F, max.overlaps = Inf) +
     labs(x = paste0("log2FC (", label_1, ")"),
         y = paste0("log2FC (", label_2, ")"),
         color = "Significant in") +
     theme_linedraw() +
     theme_als_project(title_size = 7) +
     theme(axis.text = element_text(color = "black"),
-          legend.box.spacing = unit(0.1, "cm"),
-          legend.title = element_text(margin = margin(b = 0.05, unit = "cm")))
+          legend.box.spacing = unit(0.05, "cm"),
+          legend.title = element_text(margin = margin(b = 0.05, unit = "cm")),
+          plot.title = element_text(margin = margin(b = 1, "cm")))
 }
 
-plot_fc_scatter("mcx_wm", "C9orf72_vs_Control", "sc_wm", "C9orf72_vs_Control",
-                label_1 = "Motor cortex", label_2 = "Spinal cord",
-                label_n = 30) + 
-  scale_color_manual(values = c("darkgreen", "gold3", "#0073C2")) + 
-  ggtitle("WM DEGs in C9orf72 vs controls")
-ggsave(filename = paste0(results_dir, "/wm_c9_br_vs_sc_multivolcano.png"),
-       units = "in", dpi = 600,
-       height = 5, width = 6)
+p <- plot_fc_scatter("mcx_wm", "sALS_vs_Control", "mcx_wm", "C9orf72_vs_Control",
+                     label_1 = "sALS", label_2 = "C9orf72-ALS",
+                     label_n = 10) + 
+  scale_color_manual(values = c("darkslategray", "#CC00FF", "#0CAA00")) + 
+  ggtitle("MCX WM DEGs in ALS")
+save_figure(p,
+            filename = paste0(plots_dir, "multivolcano_mcx_wm_sals_vs_c9als.pdf"),
+            width = 3.5, height = 3)
 
-plot_fc_scatter("mcx_wm", "sALS_vs_Control", "mcx_gm", "sALS_vs_Control",
+p <- plot_fc_scatter("mcx_wm", "sALS_vs_Control", "mcx_gm", "sALS_vs_Control",
                 label_1 = "White matter", label_2 = "Gray matter",
-                label_n = 30) + 
-  scale_color_manual(values = c("darkgreen", "gold3", "#0073C2")) + 
+                label_n = 10) + 
+  scale_color_manual(values = c("darkslategray", "#B5652E", "#5E87B0")) + 
   ggtitle("MCX DEGs in sALS vs controls")
+save_figure(p,
+            filename = paste0(plots_dir, "multivolcano_mcx_wm_vs_gm_sals.pdf"),
+            width = 3.5, height = 3)
 
-# Returns the ggplot object rather than saving it -- the specific pair of
-# comparisons (and label_n) varies by call, so there's no single sensible
-# fixed output filename the way the bar chart/upset plot have one. Example:
-# p <- plot_fc_scatter("mcx_gm", "C9orf72_vs_Control", "sc_gm", "C9orf72_vs_Control",
-#                      label_1 = "C9-ALS motor cortex GM", label_2 = "C9-ALS spinal cord GM",
-#                      label_n = 20)
-# p
-# ggsave(p, filename = paste0(results_dir, "/fc_scatter_c9_mcxgm_vs_scgm.png"),
-#        units = "in", dpi = 600, height = 6, width = 7)
+p <- plot_fc_scatter("mcx_wm", "C9orf72_vs_Control", "sc_wm", "C9orf72_vs_Control",
+                label_1 = "Motor cortex", label_2 = "Spinal cord",
+                label_n = 10) + 
+  scale_color_manual(values = c("darkslategray", "#0073C2", "#EFC000")) + 
+  ggtitle("WM DEGs in C9orf72 vs controls")
+save_figure(p,
+            filename = paste0(plots_dir, "multivolcano_mcx_wm_vs_sc_wm_c9als.pdf"),
+            width = 3.5, height = 3)
 
 # Upset plot of DEGs across all 8 sets ---------------------------------------
 # 4 compartments (mcx GM, mcx WM, sc GM, sc WM) x 2 contrasts (sALS vs
@@ -372,8 +385,6 @@ dev.off()
 # be compared across tissue/group even if it wasn't top-ranked in every
 # comparison.
 
-top_n <- 10 # change as needed
-
 gsea_files <- expand.grid(compartment = c("mcx_gm", "mcx_wm", "sc_gm", "sc_wm"),
                           contrast = c("sALS_vs_Control", "C9orf72_vs_Control"),
                           stringsAsFactors = F) %>%
@@ -395,7 +406,8 @@ gsea_all <- gsea_files %>%
 
 top_pathways <- gsea_all %>%
   filter(compartment != "sc_gm" & 
-           setSize > 50) %>%
+           setSize > 50 &
+           str_detect(X, "REACTOME")) %>%
   group_by(compartment, contrast) %>%
   slice_max(NES, n = 5) %>%
   ungroup() %>%
@@ -414,19 +426,53 @@ pathway_order <- plot_df %>%
 plot_df <- plot_df %>%
   mutate(ID = factor(ID, levels = pathway_order))
 
+# plot_df %>% 
+#   mutate(compartment = factor(compartment,
+#                               levels = c("mcx_wm", "mcx_gm", "sc_wm", "sc_gm"),
+#                               labels = c("MCX WM", "MCX GM", "SC WM", "SC GM"))) %>%
+#   ggplot(aes(x = NES, y = ID)) +
+#   geom_segment(aes(xend = 0, yend = ID)) +
+#   geom_quasirandom(aes(color = compartment, shape = group), size = 3) +
+#   geom_vline(xintercept = 0, color = "grey50") +
+#   labs(x = "Normalized enrichment score", y = NULL,
+#        color = "Compartment", shape = "Group",
+#        title = "Top upregulated pathways") +
+#   scale_shape_manual(values = c(19, 15)) +
+#   scale_color_manual(values = c("gold", "goldenrod3", "dodgerblue2", "midnightblue")) +
+#   theme_linedraw(base_size = 12) +
+#   theme(axis.text = element_text(color = "black"),
+#         plot.title = element_text(hjust = 0.5))
+
 plot_df %>% 
   mutate(compartment = factor(compartment,
                               levels = c("mcx_wm", "mcx_gm", "sc_wm", "sc_gm"),
-                              labels = c("MCX WM", "MCX GM", "SC WM", "SC GM"))) %>%
-ggplot(aes(x = NES, y = ID)) +
-  geom_segment(aes(xend = 0, yend = ID)) +
-  geom_quasirandom(aes(color = compartment, shape = group), size = 3) +
-  geom_vline(xintercept = 0, color = "grey50") +
-  labs(x = "Normalized enrichment score", y = NULL,
-       color = "Compartment", shape = "Group",
-       title = "Top upregulated pathways") +
-  scale_shape_manual(values = c(19, 15)) +
-  scale_color_manual(values = c("gold", "goldenrod3", "dodgerblue2", "midnightblue")) +
-  theme_linedraw(base_size = 12) +
-  theme(axis.text = element_text(color = "black"),
-        plot.title = element_text(hjust = 0.5))
+                              labels = c("MCX\nWM", "MCX\nGM", "SC\nWM", "SC\nGM")),
+         group = factor(group, levels = c("sALS", "C9orf72-ALS")),
+         ID = str_remove_all(ID, "REACTOME_") %>% str_replace_all("_", " ")) %>% 
+  ggplot(aes(x = group, y = ID, fill = NES)) + 
+  geom_tile(color = "gray60") + 
+  scale_fill_paletteer_c("grDevices::YlOrRd",
+                         direction = -1) + 
+  scale_y_discrete(expand = c(0, 0),
+                   labels = label_wrap(width = 40)) +
+  scale_x_discrete(expand = c(0, 0)) +
+  facet_wrap(. ~ compartment,
+             strip.position = "top",
+             nrow = 1) +
+  theme_minimal() + 
+  rotate_x_text(90) +
+  theme_als_project() + 
+  theme(axis.title.x = element_blank(),
+        axis.title.y = element_blank(),
+        axis.ticks = element_blank(),
+        axis.text.y = element_text(size = 5),
+        panel.spacing = unit(0, "cm"),
+        strip.text = element_text(margin = margin(t = 1, b = 1, r = 2, l = 2)),
+        legend.box.spacing = unit(0.01, "cm"),
+        legend.spacing.y = unit(0.01, "cm"),
+        plot.margin = margin(0, 0, 0, 0),
+        plot.title = element_text(margin = margin(b = 1, "cm")),
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5))
+save_figure(last_plot(),
+            filename = paste0(plots_dir, "de_ora_heatmap.pdf"),
+            height = 3, width = 3.25)
