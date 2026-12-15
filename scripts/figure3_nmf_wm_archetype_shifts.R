@@ -2,13 +2,32 @@ library(paletteer)
 library(ggplot2)
 library(tidyverse)
 library(ggridges)
+library(glmmTMB)
+library(emmeans)
+library(multcomp)
+library(patchwork)
+
+setwd("/projects/b1169/boles/als_cns_visium")
 
 in_dir0 <- "results/08_nmf/microglia_subtypes/"
+
+plots_dir <- "figures/figure3/"
 
 source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 
 runs <- c("mcx_whole", "sc_whole")
 ks <- c(15, 18)
+
+ridge_theme <- theme(axis.title.y = element_blank(),
+                     # axis.text.y = element_blank(),
+                     legend.title = element_blank(),
+                     axis.ticks.x = element_line(color = "black"),
+                     axis.text.x = element_text(color = "black"),
+                     axis.title.x = element_text(color = "black"),
+                     legend.text = element_text(color = "black"),
+                     legend.position = "none",
+                     plot.title = element_text(margin = margin(b = 1, "cm")),
+                     axis.ticks.y = element_blank())
 
 i <- 1
 
@@ -80,12 +99,13 @@ df <- full %>%
   
 
 pb <- df %>% 
-  group_by(group,sample) %>% 
-  mutate(cont = mean(cont))
+  group_by(group,sample,region) %>% 
+  summarize(cont = mean(cont))
 # mutate(cont = fact_1 / (fact_1 + fact_8 + fact_9)) %>%
   # pull(cont) %>% 
   # range()
-df %>% 
+
+p_mcx <- df %>% 
   ggplot(aes(x = cont,
              y = group)) +
   geom_density_ridges(aes(height = after_stat(ndensity),
@@ -93,7 +113,7 @@ df %>%
                       # stat = "binline",
                       # draw_baseline = F,
                       alpha = 0.7,
-                      linewidth = 0.5) + 
+                      linewidth = 0.25) + 
   geom_point(data = pb,
              aes(x = cont,
                  y = group,
@@ -104,25 +124,32 @@ df %>%
              show.legend = F,
              position = position_nudge(y = 0.25)) +
   # facet_wrap(. ~ region,
-             # ncol = 1) + 
-  ggtitle("TNFRSF14+ MG niche in MCX WM") +
+  # ncol = 1) +
+  ggtitle("LGALS1+ MG niche in MCX WM") +
   labs(x = "mA1 / (mA1 + mA5 + mA12)") +
   scale_y_discrete(expand = c(0, 0),
                    limits = rev) +
+  scale_x_continuous(breaks = c(0, 0.5, 1)) +
   scale_fill_manual(values = c("#D6D2CF", "#79D073", "#E373FF")) + 
   scale_color_manual(values = c("#514E4C", "#065500", "#660080")) + 
   guides(fill = guide_legend(override.aes = list(color = NA))) +
   # theme_ridges() +
   theme_linedraw() +
   theme_als_project(title_size = 7) + 
-  theme(axis.title.y = element_blank(),
-        # axis.text.y = element_blank(),
-        legend.title = element_blank(),
-        axis.ticks.x = element_line(color = "black"),
-        axis.text.x = element_text(color = "black"),
-        axis.title.x = element_text(color = "black"),
-        legend.text = element_text(color = "black"),
-        legend.position = "none")
+  ridge_theme
+
+stats_agg <- pb %>%
+  transmute(sample, group,
+            w = .data[["cont"]],
+            y = qlogis(pmin(pmax(w, 1e-4), 1 - 1e-4)))
+
+fit <- lm(y ~ group, data = stats_agg) 
+spec <- pairwise ~ group
+
+joint_tests(fit)
+
+rg <- update(ref_grid(fit), tran = "logit")
+emmeans(rg, spec, type = "response")
 
 # SC ridge plot -----------------------------------------------------------
 
@@ -197,11 +224,11 @@ df <- full %>%
 
 pb <- df %>% 
   group_by(group,sample) %>% 
-  mutate(cont = mean(cont))
+  summarize(cont = mean(cont))
 # mutate(cont = fact_1 / (fact_1 + fact_8 + fact_9)) %>%
 # pull(cont) %>% 
 # range()
-df %>% 
+p_sc <- df %>% 
   ggplot(aes(x = cont,
              y = group)) +
   geom_density_ridges(aes(height = after_stat(ndensity),
@@ -209,7 +236,7 @@ df %>%
                       # stat = "binline",
                       # draw_baseline = F,
                       alpha = 0.7,
-                      linewidth = 0.5) + 
+                      linewidth = 0.25) + 
   geom_point(data = pb,
              aes(x = cont,
                  y = group,
@@ -221,21 +248,37 @@ df %>%
              position = position_nudge(y = 0.25)) +
   # facet_wrap(. ~ region,
   # ncol = 1) + 
-  ggtitle("TNFRSF14+ MG niche in SC WM") +
+  ggtitle("LGALS1+ MG niche in SC WM") +
   labs(x = "sA15 / (sA4 + sA15 + sA17)") +
   scale_y_discrete(expand = c(0, 0),
                    limits = rev) +
+  scale_x_continuous(breaks = c(0, 0.5, 1)) +
   scale_fill_manual(values = c("#D6D2CF", "#79D073", "#E373FF")) + 
   scale_color_manual(values = c("#514E4C", "#065500", "#660080")) + 
   guides(fill = guide_legend(override.aes = list(color = NA))) +
   # theme_ridges() +
   theme_linedraw() +
   theme_als_project(title_size = 7) + 
-  theme(axis.title.y = element_blank(),
-        # axis.text.y = element_blank(),
-        legend.title = element_blank(),
-        axis.ticks.x = element_line(color = "black"),
-        axis.text.x = element_text(color = "black"),
-        axis.title.x = element_text(color = "black"),
-        legend.text = element_text(color = "black"),
-        legend.position = "none")
+  ridge_theme
+
+stats_agg <- pb %>%
+  transmute(sample, group,
+            w = .data[["cont"]],
+            y = qlogis(pmin(pmax(w, 1e-4), 1 - 1e-4)))
+
+fit <- lm(y ~ group, data = stats_agg) 
+spec <- pairwise ~ group
+
+joint_tests(fit)
+
+rg <- update(ref_grid(fit), tran = "logit")
+emmeans(rg, spec, type = "response")
+
+# Assemble full plot ------------------------------------------------------
+
+p <- p_mcx + p_sc + 
+  plot_layout(ncol = 1)
+
+save_figure(p,
+            filename = paste0(plots_dir, "nmf_ridges.pdf"),
+            height = 2.4, width = 2)

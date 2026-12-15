@@ -348,7 +348,7 @@ df %>%
   ggtitle("Predicted per-spot MG subtype abundance") +
   theme_minimal() + 
   theme_als_project(title_size = 7) + 
-  rotate_x_text(45) +
+  rotate_x_text(30) +
   theme(axis.title.x = element_blank(),
         axis.title.y = element_blank(),
         axis.ticks = element_blank(),
@@ -361,4 +361,4 @@ df %>%
         panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5))
 save_figure(last_plot(),
             filename = paste0(plots_dir, "microglia_subtypes_c2l_heatmap.pdf"),
-            height = 3, width = 2.3)
+            height = 2.8, width = 2.3)
