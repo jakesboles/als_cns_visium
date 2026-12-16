@@ -119,14 +119,14 @@ TISSUE_CONFIG <- list(
 # correlation table is still produced either way).
 FACTOR_CONTRASTS <- list(
   mcx = list(
-    microglia4_factors      = c("CHANGE_ME"),
-    myeloid_general_factors = c("CHANGE_ME"),
-    wm_general_factors = c("CHANGE_ME")
+    microglia4_factors      = c("fact_1"),
+    myeloid_general_factors = c("fact_8"),
+    wm_general_factors = c("fact_5", "fact_12")
   ),
   sc = list(
-    microglia4_factors      = c("CHANGE_ME"),
-    myeloid_general_factors = c("CHANGE_ME"),
-    wm_general_factors = c("CHANGE_ME")
+    microglia4_factors      = c("fact_15"),
+    myeloid_general_factors = c("fact_5"),
+    wm_general_factors = c("fact_4", "fact_17")
   )
 )
 
