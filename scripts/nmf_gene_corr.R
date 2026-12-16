@@ -31,10 +31,15 @@
 #
 # FACTOR_CONTRASTS below ships with CHANGE_ME placeholders -- fill in the
 # real factor id(s) (as they appear in n_fact<K>_location_factors.csv's
-# own column names, bare strings like "1".."15") before running. If a
+# own column names -- confirmed directly against the real CSV to be
+# "fact_1".."fact_<K>", NOT the bare numeric strings an earlier revision
+# of this comment assumed from source-reading alone) before running. If a
 # tissue's entry is left as CHANGE_ME, this script still computes and
 # writes that tissue's full gene x factor correlation table, just skips
-# the Microglia4-vs-myeloid contrast for it (with a clear message why).
+# that one contrast for it (with a clear message why) -- each of the two
+# contrasts (vs. myeloid-general, vs. WM-general) is independently
+# skippable; leaving one tissue's one contrast as CHANGE_ME no longer
+# skips its sibling contrast too (see run_contrast() below).
 #
 # COMPOSITE SCORES, not single-factor correlations, drive the contrast:
 # if more than one factor id is given for either group, this script sums
@@ -113,10 +118,11 @@ TISSUE_CONFIG <- list(
 )
 
 # EDIT BEFORE RUNNING: factor id(s) (strings, matching
-# n_fact<K>_location_factors.csv's own column names) representing the
-# Microglia4-associated niche vs. the general-myeloid niche, per tissue.
-# Leave a tissue as c("CHANGE_ME") to skip its contrast (the gene x factor
-# correlation table is still produced either way).
+# n_fact<K>_location_factors.csv's own column names, "fact_1".."fact_<K>")
+# representing the Microglia4-associated niche vs. the general-myeloid and
+# general-WM niches, per tissue. Leaving any one field as c("CHANGE_ME")
+# skips only the contrast that field feeds into, not its sibling
+# contrast -- the gene x factor correlation table is always produced.
 FACTOR_CONTRASTS <- list(
   mcx = list(
     microglia4_factors      = c("fact_1"),
@@ -156,7 +162,111 @@ cor_pvalue <- function(r, n) {
   2 * pt(-abs(t_stat), df = n - 2)
 }
 
+# Builds a microglia4-vs-<gen_label> composite-score contrast and writes its
+# two output files. Pulled out into its own function (rather than two
+# near-identical inline blocks, which is how this started) specifically so
+# a CHANGE_ME placeholder or a bad factor id in ONE contrast only skips
+# THAT contrast (a plain early return out of this function) -- never its
+# sibling contrast and never the rest of the tissue's loop iteration, the
+# way a top-level next/stop() previously did (both blocks used next on a
+# CHANGE_ME hit, so the first block's skip silently skipped the second
+# one too; both used a bare stop() on a bad id, which would have halted
+# the entire script, losing the OTHER tissue's results as collateral
+# damage). gen_label drives this contrast's own column names
+# (r_<gen_label>, p_<gen_label>, p_adj_<gen_label>) and composite-score
+# column name (<gen_label>_score); out_suffix drives its output filenames
+# -- kept separate since the established file names ("...vs_myeloid...",
+# "...vs_wm...") are shorter than the column-naming labels
+# ("myeloid_general", "wm_general").
+run_contrast <- function(tissue, results_dir, n_fact, factor_ids, full,
+                          expr_mat, n_spots, mg4_ids, gen_ids, gen_label,
+                          gen_name, out_suffix) {
+
+  if ("CHANGE_ME" %in% mg4_ids || "CHANGE_ME" %in% gen_ids) {
+    message("  FACTOR_CONTRASTS for ", tissue, " still has a CHANGE_ME ",
+            "placeholder for the microglia4-vs-", gen_name, " contrast -- ",
+            "skipping just this contrast (gene_factor_corr.csv still ",
+            "covers every factor, and any sibling contrast still runs)")
+    return(invisible())
+  }
+
+  missing_ids <- setdiff(c(mg4_ids, gen_ids), factor_ids)
+  if (length(missing_ids) > 0) {
+    message("  Skipping the microglia4-vs-", gen_name, " contrast for ",
+            tissue, " -- factor id(s) not present in this n_fact", n_fact,
+            " run: ", paste(missing_ids, collapse = ", "))
+    return(invisible())
+  }
+
+  # Sanity check against this combo's own cell-type-composition table, if
+  # it can be found at the path 08_nmf.py documents for it -- purely a log
+  # message, never blocks the correlation itself either way.
+  tryCatch({
+    ctf <- read.csv(paste0(results_dir, "n_fact", n_fact, "_cell_type_fractions.csv"),
+                    row.names = 1, check.names = FALSE)
+    if ("Microglia4" %in% rownames(ctf)) {
+      message("  Microglia4 fraction -- chosen microglia4 factor(s): ",
+              paste(round(unlist(ctf["Microglia4", mg4_ids]), 3), collapse = ", "),
+              "; chosen ", gen_name, " factor(s): ",
+              paste(round(unlist(ctf["Microglia4", gen_ids]), 3), collapse = ", "))
+    } else {
+      message("  'Microglia4' row not found in n_fact", n_fact,
+              "_cell_type_fractions.csv -- skipping sanity check")
+    }
+  }, error = function(e) {
+    message("  Couldn't read n_fact", n_fact, "_cell_type_fractions.csv for ",
+            "a sanity check (", conditionMessage(e), ") -- continuing without it")
+  })
+
+  general_score_col <- paste0(gen_label, "_score")
+
+  composite <- tibble(barcode = full$barcode,
+                      microglia4_score = rowSums(as.matrix(full[, mg4_ids, drop = FALSE])))
+  composite[[general_score_col]] <- rowSums(as.matrix(full[, gen_ids, drop = FALSE]))
+
+  Y_contrast <- as.matrix(composite[, c("microglia4_score", general_score_col)])
+  rownames(Y_contrast) <- composite$barcode
+
+  r_contrast <- sparse_cor(expr_mat, Y_contrast)
+  p_contrast <- cor_pvalue(r_contrast, n_spots)
+
+  r_col <- paste0("r_", gen_label)
+  p_col <- paste0("p_", gen_label)
+  p_adj_col <- paste0("p_adj_", gen_label)
+
+  contrast_df <- tibble(
+    gene = rownames(r_contrast),
+    r_microglia4 = r_contrast[, "microglia4_score"],
+    p_microglia4 = p_contrast[, "microglia4_score"]
+  )
+  contrast_df[[r_col]] <- r_contrast[, general_score_col]
+  contrast_df[[p_col]] <- p_contrast[, general_score_col]
+
+  contrast_df <- contrast_df %>%
+    mutate(
+      p_adj_microglia4 = p.adjust(p_microglia4, method = "BH"),
+      !!p_adj_col := p.adjust(.data[[p_col]], method = "BH"),
+      delta_r = r_microglia4 - .data[[r_col]]
+    ) %>%
+    arrange(desc(abs(delta_r))) %>%
+    dplyr::select(gene, r_microglia4, p_microglia4, p_adj_microglia4,
+                  all_of(c(r_col, p_col, p_adj_col)), delta_r)
+
+  contrast_file <- paste0(results_dir, "gene_microglia4_vs_", out_suffix, "_contrast.csv")
+  write.csv(contrast_df, file = contrast_file, row.names = FALSE)
+  message(paste0("  Wrote ", basename(contrast_file), " (",
+                 nrow(contrast_df), " genes, ranked by |delta_r|)"))
+
+  composite_out <- full %>%
+    dplyr::select(barcode, sample, code, group, region, ptdp, pga) %>%
+    left_join(composite, by = "barcode")
+  scores_file <- paste0(results_dir, "microglia4_", out_suffix, "_composite_scores.csv")
+  write.csv(composite_out, file = scores_file, row.names = FALSE)
+  message(paste0("  Wrote ", basename(scores_file)))
+}
+
 for (tissue in names(TISSUE_CONFIG)) {
+  tryCatch({
 
   n_fact <- TISSUE_CONFIG[[tissue]]$n_fact
   combo <- paste0(tissue, "_whole")
@@ -226,171 +336,25 @@ for (tissue in names(TISSUE_CONFIG)) {
             row.names = FALSE)
   message(paste0("  Wrote gene_factor_corr.csv (", nrow(gene_factor_corr), " rows)"))
 
-  # Microglia4-vs-myeloid-general contrast -------------------------------------
+  # Microglia4 contrasts -------------------------------------------------
 
   contrast_cfg <- FACTOR_CONTRASTS[[tissue]]
-  mg4_ids <- contrast_cfg$microglia4_factors
-  gen_ids <- contrast_cfg$myeloid_general_factors
 
-  if ("CHANGE_ME" %in% mg4_ids || "CHANGE_ME" %in% gen_ids) {
-    message("  FACTOR_CONTRASTS for ", tissue, " still has a CHANGE_ME ",
-            "placeholder -- skipping the Microglia4-vs-myeloid contrast ",
-            "(gene_factor_corr.csv above still covers every factor)")
-    next
-  }
+  run_contrast(tissue, results_dir, n_fact, factor_ids, full, expr_mat, n_spots,
+               mg4_ids = contrast_cfg$microglia4_factors,
+               gen_ids = contrast_cfg$myeloid_general_factors,
+               gen_label = "myeloid_general", gen_name = "myeloid-general",
+               out_suffix = "myeloid")
 
-  missing_ids <- setdiff(c(mg4_ids, gen_ids), factor_ids)
-  if (length(missing_ids) > 0) {
-    stop("FACTOR_CONTRASTS for ", tissue, " references factor id(s) not ",
-        "present in this n_fact", n_fact, " run: ",
-        paste(missing_ids, collapse = ", "))
-  }
+  run_contrast(tissue, results_dir, n_fact, factor_ids, full, expr_mat, n_spots,
+               mg4_ids = contrast_cfg$microglia4_factors,
+               gen_ids = contrast_cfg$wm_general_factors,
+               gen_label = "wm_general", gen_name = "WM-general",
+               out_suffix = "wm")
 
-  # Sanity check against this combo's own cell-type-composition table, if
-  # it can be found at the path 08_nmf.py documents for it -- purely a log
-  # message, never blocks the correlation itself either way.
-  tryCatch({
-    ctf <- read.csv(paste0(results_dir, "n_fact", n_fact, "_cell_type_fractions.csv"),
-                    row.names = 1, check.names = FALSE)
-    if ("Microglia4" %in% rownames(ctf)) {
-      message("  Microglia4 fraction -- chosen microglia4 factor(s): ",
-              paste(round(unlist(ctf["Microglia4", mg4_ids]), 3), collapse = ", "),
-              "; chosen myeloid-general factor(s): ",
-              paste(round(unlist(ctf["Microglia4", gen_ids]), 3), collapse = ", "))
-    } else {
-      message("  'Microglia4' row not found in n_fact", n_fact,
-              "_cell_type_fractions.csv -- skipping sanity check")
-    }
   }, error = function(e) {
-    message("  Couldn't read n_fact", n_fact, "_cell_type_fractions.csv for ",
-            "a sanity check (", conditionMessage(e), ") -- continuing without it")
+    message("  Skipping the rest of ", tissue, " -- ", conditionMessage(e))
   })
-
-  composite <- tibble(
-    barcode = full$barcode,
-    microglia4_score = rowSums(as.matrix(full[, mg4_ids, drop = FALSE])),
-    myeloid_general_score = rowSums(as.matrix(full[, gen_ids, drop = FALSE]))
-  )
-
-  Y_contrast <- as.matrix(composite[, c("microglia4_score", "myeloid_general_score")])
-  rownames(Y_contrast) <- composite$barcode
-
-  r_contrast <- sparse_cor(expr_mat, Y_contrast)
-  p_contrast <- cor_pvalue(r_contrast, n_spots)
-
-  contrast_df <- tibble(
-    gene = rownames(r_contrast),
-    r_microglia4 = r_contrast[, "microglia4_score"],
-    p_microglia4 = p_contrast[, "microglia4_score"],
-    r_myeloid_general = r_contrast[, "myeloid_general_score"],
-    p_myeloid_general = p_contrast[, "myeloid_general_score"]
-  ) %>%
-    mutate(
-      p_adj_microglia4 = p.adjust(p_microglia4, method = "BH"),
-      p_adj_myeloid_general = p.adjust(p_myeloid_general, method = "BH"),
-      delta_r = r_microglia4 - r_myeloid_general
-    ) %>%
-    arrange(desc(abs(delta_r))) %>%
-    dplyr::select(gene, r_microglia4, p_microglia4, p_adj_microglia4,
-                  r_myeloid_general, p_myeloid_general, p_adj_myeloid_general,
-                  delta_r)
-
-  write.csv(contrast_df,
-            file = paste0(results_dir, "gene_microglia4_vs_myeloid_contrast.csv"),
-            row.names = FALSE)
-  message(paste0("  Wrote gene_microglia4_vs_myeloid_contrast.csv (",
-                 nrow(contrast_df), " genes, ranked by |delta_r|)"))
-
-  composite_out <- full %>%
-    dplyr::select(barcode, sample, code, group, region, ptdp, pga) %>%
-    left_join(composite, by = "barcode")
-  write.csv(composite_out,
-            file = paste0(results_dir, "microglia4_myeloid_composite_scores.csv"),
-            row.names = FALSE)
-  message("  Wrote microglia4_myeloid_composite_scores.csv")
-  
-  # Microglia4-vs-WM-general contrast -------------------------------------
-  
-  contrast_cfg <- FACTOR_CONTRASTS[[tissue]]
-  mg4_ids <- contrast_cfg$microglia4_factors
-  gen_ids <- contrast_cfg$wm_general_factors
-  
-  if ("CHANGE_ME" %in% mg4_ids || "CHANGE_ME" %in% gen_ids) {
-    message("  FACTOR_CONTRASTS for ", tissue, " still has a CHANGE_ME ",
-            "placeholder -- skipping the Microglia4-vs-myeloid contrast ",
-            "(gene_factor_corr.csv above still covers every factor)")
-    next
-  }
-  
-  missing_ids <- setdiff(c(mg4_ids, gen_ids), factor_ids)
-  if (length(missing_ids) > 0) {
-    stop("FACTOR_CONTRASTS for ", tissue, " references factor id(s) not ",
-         "present in this n_fact", n_fact, " run: ",
-         paste(missing_ids, collapse = ", "))
-  }
-  
-  # Sanity check against this combo's own cell-type-composition table, if
-  # it can be found at the path 08_nmf.py documents for it -- purely a log
-  # message, never blocks the correlation itself either way.
-  tryCatch({
-    ctf <- read.csv(paste0(results_dir, "n_fact", n_fact, "_cell_type_fractions.csv"),
-                    row.names = 1, check.names = FALSE)
-    if ("Microglia4" %in% rownames(ctf)) {
-      message("  Microglia4 fraction -- chosen microglia4 factor(s): ",
-              paste(round(unlist(ctf["Microglia4", mg4_ids]), 3), collapse = ", "),
-              "; chosen WM-general factor(s): ",
-              paste(round(unlist(ctf["Microglia4", gen_ids]), 3), collapse = ", "))
-    } else {
-      message("  'Microglia4' row not found in n_fact", n_fact,
-              "_cell_type_fractions.csv -- skipping sanity check")
-    }
-  }, error = function(e) {
-    message("  Couldn't read n_fact", n_fact, "_cell_type_fractions.csv for ",
-            "a sanity check (", conditionMessage(e), ") -- continuing without it")
-  })
-  
-  composite <- tibble(
-    barcode = full$barcode,
-    microglia4_score = rowSums(as.matrix(full[, mg4_ids, drop = FALSE])),
-    wm_general_score = rowSums(as.matrix(full[, gen_ids, drop = FALSE]))
-  )
-  
-  Y_contrast <- as.matrix(composite[, c("microglia4_score", "wm_general_score")])
-  rownames(Y_contrast) <- composite$barcode
-  
-  r_contrast <- sparse_cor(expr_mat, Y_contrast)
-  p_contrast <- cor_pvalue(r_contrast, n_spots)
-  
-  contrast_df <- tibble(
-    gene = rownames(r_contrast),
-    r_microglia4 = r_contrast[, "microglia4_score"],
-    p_microglia4 = p_contrast[, "microglia4_score"],
-    r_wm_general = r_contrast[, "wm_general_score"],
-    p_wm_general = p_contrast[, "wm_general_score"]
-  ) %>%
-    mutate(
-      p_adj_microglia4 = p.adjust(p_microglia4, method = "BH"),
-      p_adj_wm_general = p.adjust(p_wm_general, method = "BH"),
-      delta_r = r_microglia4 - r_wm_general
-    ) %>%
-    arrange(desc(abs(delta_r))) %>%
-    dplyr::select(gene, r_microglia4, p_microglia4, p_adj_microglia4,
-                  r_wm_general, p_wm_general, p_adj_wm_general,
-                  delta_r)
-  
-  write.csv(contrast_df,
-            file = paste0(results_dir, "gene_microglia4_vs_wm_contrast.csv"),
-            row.names = FALSE)
-  message(paste0("  Wrote gene_microglia4_vs_wm_contrast.csv (",
-                 nrow(contrast_df), " genes, ranked by |delta_r|)"))
-  
-  composite_out <- full %>%
-    dplyr::select(barcode, sample, code, group, region, ptdp, pga) %>%
-    left_join(composite, by = "barcode")
-  write.csv(composite_out,
-            file = paste0(results_dir, "microglia4_wm_composite_scores.csv"),
-            row.names = FALSE)
-  message("  Wrote microglia4_wm_composite_scores.csv")
 }
 
 message("Done")
