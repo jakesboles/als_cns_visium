@@ -23,27 +23,34 @@
 # except comp/path/rec carries a short prefix -- see the note on
 # sanitize_names() below for why both matter inside mistyR.
 #
-# Neighborhood views are computed here directly with RANN radius searches
-# and a sparse weight matrix rather than mistyR's own add_juxtaview()/
-# add_paraview(). Same definitions as mistyR's (juxta: plain sum over
-# neighbors within a distance threshold, self excluded; para: sum of
-# exp(-d^2 / l^2)-weighted values, self excluded, mistyR's "gaussian"
-# family), but add_juxtaview() rebuilds a full distance matrix inside its
-# per-spot loop, which doesn't scale to thousands of spots per section,
-# and add_paraview() holds the full dense distance matrix. The paraview
-# here is truncated at PARA_TRUNC * l (weight exp(-6.25) ~ 0.002 at 2.5l)
-# -- the only departure from mistyR's untruncated kernel.
+# Neighborhood views use mistyR's own add_juxtaview() and add_paraview(),
+# exactly as its vignettes do (FunctionalAndStructuralPipeline,
+# MistyRStructuralAnalysisPipelineC2L): each base table (composition,
+# pathways, ligands) becomes its own create_initial_view(), the juxta/
+# paraview is added to it, and the resulting view's data is pulled back out
+# to be recombined in 09b with create_view()/add_views() -- the same
+# "build views on one table, combine onto another target" pattern the
+# FunctionalAndStructuralPipeline vignette uses for its PROGENy views.
+#   juxtaview: sum over Delaunay-triangulation neighbors closer than
+#              neighbor.thr (mistyR's definition)
+#   paraview:  exp(-d^2 / l^2)-weighted sum over every other spot in the
+#              section (family = "gaussian", untruncated, mistyR default
+#              approx = 1, zoi = 0)
+# Both run their per-spot loops through furrr, so the future plan below
+# uses this job's SLURM_CPUS_PER_TASK, as mistyR's own docs recommend.
 #
-# Bandwidths are in units of each section's own spot spacing (median
-# nearest-neighbor pixel distance; ~100 um center-to-center on Visium), so
-# they mean the same thing in every section regardless of pixel scale:
-#   juxta: within JUXTA_MULT spacings (1.5 catches the 6 hex neighbors and
-#          stops short of the second ring at sqrt(3) ~ 1.73)
-#   para:  l = PARA_MULT spacings (~200 um)
-#   ligand para: l = LIGAND_MULT spacings (~400 um)
-# All three are judgment calls, not derived from data -- change them here.
-# (The old mistyr.R used the vignette's mean + SD of NN distance for l,
-# which on a regular hex grid is ~1 spacing, i.e. almost the juxtaview.)
+# Distances are in full-resolution pixels (pxl_row/col_in_fullres, as the
+# vignettes use GetTissueCoordinates(scale = NULL)). Radii, per section:
+#   para l = ceiling(mean(dist_nn + sd(dist_nn))), the C2L vignette's own
+#            formula (dist_nn = each spot's nearest-neighbor distance,
+#            computed with distances::distances as the vignette does) --
+#            about one spot spacing (~100 um) on a Visium hex grid
+#   juxta neighbor.thr = JUXTA_MULT * median(dist_nn): the vignettes hard-
+#            code this for their own data (130 px) rather than derive it;
+#            1.5 spacings keeps the 6 Delaunay hex neighbors and drops the
+#            long Delaunay edges along tissue borders
+#   ligand para l = LIGAND_MULT * para l: a wider signalling field for
+#            secreted ligands (judgment call, kept from the old mistyr.R)
 #
 # Ligand/receptor gene lists: all OmniPath intercell ligands/receptors
 # (import_intercell_network(); datasets ligrecextra, omnipath,
@@ -55,8 +62,9 @@
 # PROGENy: decoupleR::run_mlm() with .mor = "weight". The old script
 # passed .mor = NULL, which ignored the signed PROGENy weights.
 #
-# Not a SLURM array: building views is cheap (a sparse matrix product and
-# one multi-response lm per section); only 09b's fitting is expensive.
+# Not a SLURM array: one job loops over sections, each section's view
+# building parallelized over spots by furrr; 09b's fitting is the
+# expensive step.
 #
 # NOTE: this session has no cluster/R access -- nothing here was executed.
 # Function signatures were checked against mistyR's and decoupleR's own
@@ -69,8 +77,9 @@ suppressMessages({
   library(tidyverse)
   library(Seurat)
   library(BPCells)
-  library(Matrix)
-  library(RANN)
+  library(mistyR)
+  library(distances)
+  library(future)
   library(decoupleR)
   library(OmnipathR)
 })
@@ -87,10 +96,8 @@ dir.create(results_dir, showWarnings = F, recursive = T)
 label_type <- "microglia_subtypes" # C2L label set (07c), same as c2l_downstream_analysis.R
 TISSUES <- c("mcx", "sc")
 
-JUXTA_MULT <- 1.5   # juxtaview radius, in spot spacings
-PARA_MULT <- 2      # paraview Gaussian l, in spot spacings
-LIGAND_MULT <- 4    # ligand paraview Gaussian l, in spot spacings
-PARA_TRUNC <- 2.5   # paraviews truncated at this many l
+JUXTA_MULT <- 1.5   # juxtaview neighbor.thr, in median nearest-neighbor distances
+LIGAND_MULT <- 2    # ligand paraview l, as a multiple of the vignette's para l
 MIN_DETECT <- 0.05  # ligand/receptor kept if detected in >= this fraction of a tissue's spots
 PROGENY_TOP <- 500  # PROGENy footprint genes per pathway
 
@@ -113,35 +120,32 @@ sanitize_names <- function(x, prefix = "") {
   make.unique(paste0(prefix, x), sep = "_")
 }
 
-# Sparse spot x spot weight matrix from a radius search, self excluded.
-# kernel = "constant" gives the juxtaview sum, "gaussian" mistyR's
-# exp(-d^2 / l^2) paraview weights.
-neighbor_weights <- function(geometry, radius, kernel = c("constant", "gaussian"), l = NULL) {
-  kernel <- match.arg(kernel)
-  n <- nrow(geometry)
-  # Hex grid: ~3.63 spots per spacing^2 of area, so pad generously above
-  # the expected count within the radius; capped at n.
-  spacing <- attr(geometry, "spacing")
-  k <- min(n, ceiling(3.63 * (radius / spacing)^2 * 1.5) + 10)
-  nn <- nn2(geometry, geometry, k = k, searchtype = "radius", radius = radius)
-  if (any(nn$nn.idx[, k] > 0) && k < n) {
-    stop("radius search hit its neighbor cap (k = ", k, ") -- raise the padding in neighbor_weights()")
+# mistyR's own neighborhood views for one base table. add_juxtaview()/
+# add_paraview() name their views "juxtaview.<thr>"/"paraview.<l>"; they
+# are looked up by prefix rather than by rebuilding that name with
+# paste0() on a computed number. `prefix` goes on every column (mistyR's
+# own prefix argument) so no predictor can share a target's name.
+misty_neighbor_views <- function(df, geometry, juxta_thr = NULL, para_l = NULL,
+                                 juxta_prefix = "", para_prefix = "") {
+  v <- create_initial_view(df)
+  out <- list()
+  if (!is.null(juxta_thr)) {
+    v <- v %>% add_juxtaview(geometry, neighbor.thr = juxta_thr, prefix = juxta_prefix, verbose = F)
+    key <- names(v)[str_starts(names(v), "juxtaview\\.")]
+    out$juxta <- as.data.frame(v[[key]]$data)
+    rownames(out$juxta) <- rownames(df)
   }
-  i <- rep(seq_len(n), k)
-  j <- as.vector(nn$nn.idx)
-  d <- as.vector(nn$nn.dists)
-  keep <- j > 0 & j != i
-  w <- if (kernel == "constant") rep(1, sum(keep)) else exp(-d[keep]^2 / l^2)
-  sparseMatrix(i = i[keep], j = j[keep], x = w, dims = c(n, n))
-}
-
-apply_weights <- function(W, df, prefix) {
-  out <- as.matrix(W %*% as.matrix(df))
-  out <- as.data.frame(out)
-  colnames(out) <- paste0(prefix, colnames(df))
-  rownames(out) <- rownames(df)
+  if (!is.null(para_l)) {
+    v <- v %>% add_paraview(geometry, l = para_l, family = "gaussian", prefix = para_prefix, verbose = F)
+    key <- names(v)[str_starts(names(v), "paraview\\.")]
+    out$para <- as.data.frame(v[[key]]$data)
+    rownames(out$para) <- rownames(df)
+  }
   out
 }
+
+n_workers <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", unset = "1"))
+plan(multicore, workers = n_workers)
 
 # Shared inputs ---------------------------------------------------------------
 
@@ -253,19 +257,18 @@ for (tissue in TISSUES) {
       barcodes <- sec$barcode
 
       geometry <- sec %>%
-        dplyr::select(pxl_row_in_fullres, pxl_col_in_fullres) %>%
-        as.matrix()
+        # x/y names: deldir (used by add_juxtaview) looks for x and y columns
+        dplyr::select(x = pxl_col_in_fullres, y = pxl_row_in_fullres) %>%
+        as.data.frame()
       rownames(geometry) <- barcodes
 
-      spacing <- median(nn2(geometry, geometry, k = 2)$nn.dists[, 2])
-      attr(geometry, "spacing") <- spacing
-      juxta_r <- JUXTA_MULT * spacing
-      para_l <- PARA_MULT * spacing
-      ligand_l <- LIGAND_MULT * spacing
-
-      W_juxta <- neighbor_weights(geometry, juxta_r, "constant")
-      W_para <- neighbor_weights(geometry, PARA_TRUNC * para_l, "gaussian", l = para_l)
-      W_lig <- neighbor_weights(geometry, PARA_TRUNC * ligand_l, "gaussian", l = ligand_l)
+      # Radii, as in MistyRStructuralAnalysisPipelineC2L.Rmd
+      geom_dist <- as.matrix(distances(geometry))
+      dist_nn <- apply(geom_dist, 1, function(x) (sort(x)[2]))
+      rm(geom_dist)
+      para_l <- ceiling(mean(dist_nn + sd(dist_nn)))
+      juxta_r <- ceiling(JUXTA_MULT * median(dist_nn))
+      ligand_l <- LIGAND_MULT * para_l
 
       # Composition
       comp <- sec %>%
@@ -292,18 +295,22 @@ for (tissue in TISSUES) {
       rec <- as.data.frame(t(expr[receptors, , drop = F]))
       colnames(rec) <- sanitize_names(receptors)
 
+      comp_nb <- misty_neighbor_views(comp, geometry, juxta_thr = juxta_r, para_l = para_l,
+                                      juxta_prefix = "cj_", para_prefix = "cp_")
+      path_nb <- misty_neighbor_views(path, geometry, juxta_thr = juxta_r, para_l = para_l,
+                                      juxta_prefix = "pj_", para_prefix = "pp_")
+      lig_nb <- misty_neighbor_views(lig, geometry, para_l = ligand_l, para_prefix = "lp_")
+
       views <- list(
         comp = comp,
-        comp_juxta = apply_weights(W_juxta, comp, "cj_"),
-        comp_para = apply_weights(W_para, comp, "cp_"),
+        comp_juxta = comp_nb$juxta,
+        comp_para = comp_nb$para,
         path = path,
-        path_juxta = apply_weights(W_juxta, path, "pj_"),
-        path_para = apply_weights(W_para, path, "pp_"),
-        lig_para = apply_weights(W_lig, lig, "lp_"),
+        path_juxta = path_nb$juxta,
+        path_para = path_nb$para,
+        lig_para = lig_nb$para,
         rec = rec
       )
-
-      n_juxta <- rowSums(W_juxta > 0)
 
       section_obj <- list(
         tissue = tissue,
@@ -314,9 +321,9 @@ for (tissue in TISSUES) {
         region = setNames(sec$region, barcodes),
         geometry = geometry,
         views = views,
-        params = list(spacing_px = spacing, juxta_radius_px = juxta_r,
+        params = list(median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
                       para_l_px = para_l, ligand_l_px = ligand_l,
-                      para_trunc = PARA_TRUNC, label_type = label_type)
+                      label_type = label_type)
       )
       saveRDS(section_obj, file = paste0(tissue_dir, code, ".rds"))
 
@@ -329,8 +336,8 @@ for (tissue in TISSUES) {
         sample = unique(sec$sample), group = unique(sec$group),
         n_spots = nrow(sec),
         n_GM = sum(sec$region == "GM"), n_WM = sum(sec$region == "WM"),
-        spacing_px = spacing,
-        median_juxta_neighbors = median(n_juxta),
+        median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
+        para_l_px = para_l, ligand_l_px = ligand_l,
         n_pathways = ncol(path),
         file = paste0(tissue_dir, code, ".rds")
       )

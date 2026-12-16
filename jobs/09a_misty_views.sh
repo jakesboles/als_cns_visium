@@ -4,17 +4,21 @@
 #SBATCH --job-name 09a_misty_views
 #SBATCH --nodes 1
 #SBATCH --ntasks-per-node 1
+#SBATCH --cpus-per-task 8
 #SBATCH --mem 64GB
-#SBATCH --time 12:00:00
+#SBATCH --time 24:00:00
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%j.log
 #SBATCH --verbose
 
-# One job, not an array: view building (radius searches, a sparse weight
-# matrix product and one PROGENy mlm per section) is cheap next to 09b's
-# random forests. Memory is sized for one section's dense expression
-# block (PROGENy footprint + ligand/receptor genes x a few thousand
-# spots) plus the tissue-wide detection pass over BPCells. Unmeasured --
-# check `seff <jobid>` after the first run.
+# One job, not an array: loops over sections. The juxta/paraviews come
+# from mistyR's own add_juxtaview()/add_paraview(), which loop over spots
+# through furrr; --cpus-per-task sets the script's future plan (one worker
+# per CPU). The untruncated Gaussian paraview of the ligand table (every
+# spot weighted against every other spot, hundreds of ligand columns) is
+# the slowest part. Memory covers one section's dense expression block
+# plus the pairwise distance matrix used for the radii. Unmeasured --
+# check `seff <jobid>` after the first run; if more workers turn out
+# slower, set --cpus-per-task 1.
 #
 # get_progeny()/import_intercell_network() download from OmniPath. If
 # compute nodes can't reach the internet, run the script once on a login
