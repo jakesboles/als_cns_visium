@@ -20,6 +20,26 @@
 #   path_juxta  / path_para   the same two neighborhood transforms
 #   lig_para    ligand expression, Gaussian-weighted over a wider field
 #   rec         receptor expression, same spot
+#   patho       pathology status per spot (ptdp, pga as 0/1, from 04's
+#               Halo-derived columns) -- same spot
+#   patho_juxta / patho_para   the same two neighborhood transforms of it
+#               (prefixes xj_ / xp_), i.e. inclusion load among direct
+#               neighbors and over the wider para neighborhood
+# plus, outside `views` (not a MISTy view): patho_dist, each spot's
+# distance to the nearest pathology-positive spot in its section, in
+# pixels and in spot spacings, for ring/gradient analyses around
+# inclusions; and patho_annotated, whether each feature was annotated in
+# this section at all.
+#
+# The pathology views are built now so they exist for later pathology
+# analyses (a planned 09e/09f); 09c's current models don't use them. They
+# are imaging-derived (Halo), not from the transcriptome, so unlike same-
+# spot pathway/ligand views they aren't circular with composition and
+# can be used same-spot. A feature with no annotation in a section (all
+# NA in 04, e.g. pga anywhere outside mcx, or sc ptdp while that
+# annotation is incomplete) is stored as all 0 with patho_annotated FALSE,
+# so downstream steps should check patho_annotated before reading 0 as
+# "no inclusions".
 # Column names are sanitized (non-alphanumerics -> "_") and every view
 # except comp/path/rec carries a short prefix -- see the note on
 # sanitize_names() below for why both matter inside mistyR.
@@ -68,10 +88,11 @@
 # to section and ran out of memory after ~23 sections on the first real
 # run. Each task now holds only its own section, and add_juxtaview()/
 # add_paraview() still parallelize over spots inside the task via furrr.
-# A task whose output .rds already exists is skipped (OVERWRITE <- FALSE),
-# so resubmitting the whole array only rebuilds sections that are missing
-# or failed. Set OVERWRITE <- TRUE after changing any parameter below or
-# in 09a, or the old views are kept.
+# A task whose output .rds already exists with every view in
+# REQUIRED_VIEWS is skipped (OVERWRITE <- FALSE), so resubmitting the whole
+# array only rebuilds sections that are missing, failed, or saved before a
+# view was added (e.g. the pathology views). Set OVERWRITE <- TRUE after
+# changing any parameter below or in 09a, or the old views are kept.
 #
 # Per task, besides the section's .rds: a one-row bandwidth/size summary
 # (data/09_misty/09b_views/section_info/<tissue>_<code>.csv) and that
@@ -121,8 +142,18 @@ LIGAND_MULT <- 2    # ligand paraview l, as a multiple of the vignette's para l
 # coordinates.
 JUXTA_JITTER_FRAC <- 1e-4
 
-# FALSE: skip a section whose .rds already exists. TRUE: rebuild it.
+# FALSE: skip a section whose .rds already exists AND already has every
+# view in REQUIRED_VIEWS (sections saved before the pathology views were
+# added are rebuilt automatically). TRUE: rebuild every section.
 OVERWRITE <- FALSE
+
+# Pathology features from 04's metadata. Keep at least two: mistyR's
+# add_juxtaview() sums neighbor rows with expr[idx, ] + colSums(), which
+# drops to a vector (and errors) on a one-column table.
+PATHO_FEATURES <- c("ptdp", "pga")
+
+REQUIRED_VIEWS <- c("comp", "comp_juxta", "comp_para", "path", "path_juxta", "path_para",
+                    "lig_para", "rec", "patho", "patho_juxta", "patho_para")
 
 # Helpers ---------------------------------------------------------------------
 
@@ -184,8 +215,13 @@ message(paste0("Task ", task_id, ": ", tissue, " ", code,
                " (", section$group, ", donor ", section$sample, ", ", section$n_spots, " spots)"))
 
 if (file.exists(section_file) && !OVERWRITE) {
-  message("Views already saved and OVERWRITE is FALSE -- nothing to do")
-  quit(save = "no", status = 0)
+  saved_views <- names(readRDS(section_file)$views)
+  missing_views <- setdiff(REQUIRED_VIEWS, saved_views)
+  if (length(missing_views) == 0) {
+    message("Views already saved and OVERWRITE is FALSE -- nothing to do")
+    quit(save = "no", status = 0)
+  }
+  message(paste0("Saved views lack ", paste(missing_views, collapse = ", "), " -- rebuilding"))
 }
 dir.create(dirname(section_file), showWarnings = F, recursive = T)
 
@@ -232,6 +268,29 @@ rownames(geometry) <- barcodes
 # Radii, as in MistyRStructuralAnalysisPipelineC2L.Rmd
 geom_dist <- as.matrix(distances(geometry))
 dist_nn <- apply(geom_dist, 1, function(x) (sort(x)[2]))
+
+# Pathology status per spot. 04's columns may be logical, "TRUE"/"FALSE"
+# strings or NA depending on how a section was annotated; anything not
+# clearly TRUE becomes 0, and a feature that is all NA (or absent) in this
+# section is flagged as not annotated.
+to01 <- function(x) as.numeric(tolower(trimws(as.character(x))) %in% c("true", "t", "1"))
+patho_annotated <- setNames(map_lgl(PATHO_FEATURES, ~ .x %in% colnames(sec) && any(!is.na(sec[[.x]]))),
+                            PATHO_FEATURES)
+patho <- as.data.frame(map(setNames(PATHO_FEATURES, PATHO_FEATURES),
+                           ~ if (.x %in% colnames(sec)) to01(sec[[.x]]) else rep(0, nrow(sec))))
+rownames(patho) <- barcodes
+
+# Distance from each spot to the nearest positive spot of each feature
+# (0 for positive spots; NA if the section has none), in px and spacings.
+patho_dist <- map_dfc(PATHO_FEATURES, function(f) {
+  pos <- which(patho[[f]] == 1)
+  d <- if (length(pos) > 0) apply(geom_dist[, pos, drop = F], 1, min) else rep(NA_real_, length(barcodes))
+  tibble(!!paste0("dist_", f, "_px") := d,
+         !!paste0("dist_", f, "_spacings") := d / median(dist_nn))
+}) %>%
+  as.data.frame()
+rownames(patho_dist) <- barcodes
+
 rm(geom_dist)
 gc()
 para_l <- ceiling(mean(dist_nn + sd(dist_nn)))
@@ -283,6 +342,9 @@ path_nb <- misty_neighbor_views(path, geometry, juxta_geometry, juxta_thr = juxt
                                 para_l = para_l, juxta_prefix = "pj_", para_prefix = "pp_")
 message("  ligand paraview")
 lig_nb <- misty_neighbor_views(lig, geometry, para_l = ligand_l, para_prefix = "lp_")
+message("  pathology views")
+patho_nb <- misty_neighbor_views(patho, geometry, juxta_geometry, juxta_thr = juxta_r,
+                                 para_l = para_l, juxta_prefix = "xj_", para_prefix = "xp_")
 
 views <- list(
   comp = comp,
@@ -292,9 +354,13 @@ views <- list(
   path_juxta = path_nb$juxta,
   path_para = path_nb$para,
   lig_para = lig_nb$para,
-  rec = rec
+  rec = rec,
+  patho = patho,
+  patho_juxta = patho_nb$juxta,
+  patho_para = patho_nb$para
 )
-stopifnot(all(map_lgl(views, ~ identical(rownames(.x), barcodes))))
+stopifnot(all(map_lgl(views, ~ identical(rownames(.x), barcodes))),
+          identical(rownames(patho_dist), barcodes))
 
 section_obj <- list(
   tissue = tissue,
@@ -305,9 +371,12 @@ section_obj <- list(
   region = setNames(sec$region, barcodes),
   geometry = geometry,
   views = views,
+  patho_dist = patho_dist,
+  patho_annotated = patho_annotated,
   params = list(median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
                 para_l_px = para_l, ligand_l_px = ligand_l,
-                juxta_jitter_px = jit, label_type = setup$label_type)
+                juxta_jitter_px = jit, label_type = setup$label_type,
+                patho_features = PATHO_FEATURES)
 )
 saveRDS(section_obj, file = section_file)
 
@@ -316,7 +385,12 @@ write.csv(tibble(tissue = tissue, code = code, sample = section$sample, group = 
                  n_GM = sum(sec$region == "GM"), n_WM = sum(sec$region == "WM"),
                  median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
                  para_l_px = para_l, ligand_l_px = ligand_l,
-                 n_pathways = ncol(path), file = section_file),
+                 n_pathways = ncol(path),
+                 ptdp_annotated = patho_annotated[["ptdp"]], pga_annotated = patho_annotated[["pga"]],
+                 n_ptdp_pos = sum(patho$ptdp), n_pga_pos = sum(patho$pga),
+                 n_ptdp_pos_GM = sum(patho$ptdp[sec$region == "GM"]),
+                 n_pga_pos_GM = sum(patho$pga[sec$region == "GM"]),
+                 file = section_file),
           file = paste0(data_dir, "section_info/", tissue, "_", code, ".csv"), row.names = F)
 
 write.csv(path %>%
