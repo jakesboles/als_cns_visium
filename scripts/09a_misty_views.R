@@ -1,5 +1,6 @@
-# MISTy (mistyR), step 1 of 3: build every per-section view ONCE, save
-# them, and stop. No model is fit here. 09b_misty_fit.R assembles these
+# MISTy (mistyR), step 1 of 3: build ONE section's views (this SLURM
+# array task's row of 09a0_misty_setup.R's sections.csv), save them, and
+# stop. No model is fit here. 09b_misty_fit.R assembles these
 # saved views into each model and fits it; 09c_misty_aggregate.R collects
 # the fits. Replaces the old single-file scripts/mistyr.R.
 #
@@ -52,26 +53,36 @@
 #   ligand para l = LIGAND_MULT * para l: a wider signalling field for
 #            secreted ligands (judgment call, kept from the old mistyr.R)
 #
-# Ligand/receptor gene lists: all OmniPath intercell ligands/receptors
-# (import_intercell_network(); datasets ligrecextra, omnipath,
-# pathwayextra), filtered ONCE PER TISSUE to genes detected (> 0) in at
-# least MIN_DETECT of that tissue's spots -- so every section of a tissue
-# gets the same predictor set and fits are comparable across donors (the
-# old script filtered per section).
+# Tissue-level choices -- the OmniPath ligand/receptor lists (filtered once
+# per tissue to genes detected in >= MIN_DETECT of its spots, so every
+# section of a tissue gets the same predictors), the PROGENy network, the
+# composition columns and their sanitized names -- are all made once by
+# 09a0_misty_setup.R and read from data/09a0_misty_setup/setup.rds, so no
+# array task recomputes them or touches the network.
 #
 # PROGENy: decoupleR::run_mlm() with .mor = "weight". The old script
 # passed .mor = NULL, which ignored the signed PROGENy weights.
 #
-# Not a SLURM array: one job loops over sections, each section's view
-# building parallelized over spots by furrr; 09b's fitting is the
-# expensive step.
+# A SLURM array, one task per section (jobs/09a_misty_views.sh). This used
+# to be one job looping over every section, which held memory from section
+# to section and ran out of memory after ~23 sections on the first real
+# run. Each task now holds only its own section, and add_juxtaview()/
+# add_paraview() still parallelize over spots inside the task via furrr.
+# A task whose output .rds already exists is skipped (OVERWRITE <- FALSE),
+# so resubmitting the whole array only rebuilds sections that are missing
+# or failed. Set OVERWRITE <- TRUE after changing any parameter below or
+# in 09a0, or the old views are kept.
+#
+# Per task, besides the section's .rds: a one-row bandwidth/size summary
+# (data/09a_misty_views/section_info/<tissue>_<code>.csv) and that
+# section's spot-level PROGENy scores
+# (results/09a_misty_views/progeny/<tissue>_<code>.csv) -- one file per
+# section, since array tasks can't safely append to one shared table;
+# bind them with bind_rows(map(list.files(...), read.csv)) when needed.
 #
 # NOTE: this session has no cluster/R access -- nothing here was executed.
 # Function signatures were checked against mistyR's and decoupleR's own
 # GitHub source; OmnipathR's output column names are checked at run time.
-# get_progeny()/import_intercell_network() download from OmniPath: if
-# Quest compute nodes have no internet, run this once on a login node to
-# populate OmnipathR's cache first.
 
 suppressMessages({
   library(tidyverse)
@@ -81,20 +92,17 @@ suppressMessages({
   library(distances)
   library(future)
   library(decoupleR)
-  library(OmnipathR)
 })
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
+setup_dir <- "data/09a0_misty_setup/"
 data_dir <- "data/09a_misty_views/"
 results_dir <- "results/09a_misty_views/"
-dir.create(data_dir, showWarnings = F, recursive = T)
-dir.create(results_dir, showWarnings = F, recursive = T)
+dir.create(paste0(data_dir, "section_info/"), showWarnings = F, recursive = T)
+dir.create(paste0(results_dir, "progeny/"), showWarnings = F, recursive = T)
 
 # Parameters ------------------------------------------------------------------
-
-label_type <- "microglia_subtypes" # C2L label set (07c), same as c2l_downstream_analysis.R
-TISSUES <- c("mcx", "sc")
 
 JUXTA_MULT <- 1.5   # juxtaview neighbor.thr, in median nearest-neighbor distances
 LIGAND_MULT <- 2    # ligand paraview l, as a multiple of the vignette's para l
@@ -113,13 +121,8 @@ LIGAND_MULT <- 2    # ligand paraview l, as a multiple of the vignette's para l
 # coordinates.
 JUXTA_JITTER_FRAC <- 1e-4
 
-# Rebuild only these sections (e.g. c("AN67-1")); every other section's
-# already-saved .rds is reused to rebuild sections.csv and the PROGENy
-# table. NULL rebuilds everything. Use it after fixing a section that
-# failed, so the rest don't have to be recomputed.
-ONLY_CODES <- NULL
-MIN_DETECT <- 0.05  # ligand/receptor kept if detected in >= this fraction of a tissue's spots
-PROGENY_TOP <- 500  # PROGENy footprint genes per pathway
+# FALSE: skip a section whose .rds already exists. TRUE: rebuild it.
+OVERWRITE <- FALSE
 
 # Helpers ---------------------------------------------------------------------
 
@@ -134,6 +137,7 @@ PROGENY_TOP <- 500  # PROGENy footprint genes per pathway
 #    overwritten by the target itself, i.e. leaked. Prefixing every
 #    neighborhood view's columns guarantees no predictor shares a target's
 #    name.
+# Kept identical to the copy in 09a0_misty_setup.R.
 sanitize_names <- function(x, prefix = "") {
   x <- str_replace_all(x, "[^A-Za-z0-9]", "_")
   x <- if_else(str_detect(x, "^[A-Za-z]"), x, paste0("X", x))
@@ -164,252 +168,160 @@ misty_neighbor_views <- function(df, geometry, juxta_geometry = geometry, juxta_
   out
 }
 
-# One row of sections.csv from a saved section object (09a's own output)
-section_row <- function(obj, file) {
-  tibble(
-    tissue = obj$tissue, code = obj$code,
-    sample = obj$sample, group = obj$group,
-    n_spots = length(obj$barcodes),
-    n_GM = sum(obj$region == "GM"), n_WM = sum(obj$region == "WM"),
-    median_nn_px = obj$params$median_nn_px, juxta_thr_px = obj$params$juxta_thr_px,
-    para_l_px = obj$params$para_l_px, ligand_l_px = obj$params$ligand_l_px,
-    n_pathways = ncol(obj$views$path),
-    file = file
-  )
+# Section for this task -------------------------------------------------------
+
+task_id <- as.integer(Sys.getenv("SLURM_ARRAY_TASK_ID", unset = "1"))
+sections <- read.csv(paste0(setup_dir, "sections.csv"))
+if (task_id > nrow(sections)) {
+  message(paste0("Task ", task_id, " > ", nrow(sections), " sections in sections.csv -- nothing to do"))
+  quit(save = "no", status = 0)
 }
+section <- sections[task_id, ]
+tissue <- section$tissue
+code <- section$code
+section_file <- section$file
+message(paste0("Task ", task_id, ": ", tissue, " ", code,
+               " (", section$group, ", donor ", section$sample, ", ", section$n_spots, " spots)"))
+
+if (file.exists(section_file) && !OVERWRITE) {
+  message("Views already saved and OVERWRITE is FALSE -- nothing to do")
+  quit(save = "no", status = 0)
+}
+dir.create(dirname(section_file), showWarnings = F, recursive = T)
+
+setup <- readRDS(paste0(setup_dir, "setup.rds"))
+res <- setup$tissues[[tissue]]
+progeny_net <- setup$progeny_net
 
 n_workers <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", unset = "1"))
 plan(multicore, workers = n_workers)
 
-# Shared inputs ---------------------------------------------------------------
+# Inputs, this section only ---------------------------------------------------
 
-message("Loading metadata and normalized expression")
+sec <- readRDS("data/04_spot_annotation/metadata.rds") %>%
+  rownames_to_column("barcode") %>%
+  filter(tissue == !!tissue, code == !!code)
 
-meta <- readRDS("data/04_spot_annotation/metadata.rds") %>%
-  rownames_to_column("barcode")
+# Only the barcode column and the composition columns 09a0 chose; read
+# with readr so the other ~hundreds of 07c columns are never loaded.
+c2l <- read_csv(res$c2l_file, col_select = c(1, all_of(res$comp_cols)),
+                show_col_types = F)
+colnames(c2l)[1] <- "barcode"
 
-needed_cols <- c("code", "sample", "group", "tissue", "region",
-                 "pxl_row_in_fullres", "pxl_col_in_fullres")
-missing_cols <- setdiff(needed_cols, colnames(meta))
-if (length(missing_cols) > 0) {
-  stop("metadata.rds is missing column(s): ", paste(missing_cols, collapse = ", "))
-}
-
-# Normalized (log) data layer from 05 -- genes x spots.
 norm_data <- open_matrix_dir("data/05_integration/bpcells_data")
 
-message("Loading PROGENy (decoupleR)")
-progeny_net <- get_progeny(organism = "human", top = PROGENY_TOP)
+sec <- sec %>%
+  inner_join(c2l, by = "barcode") %>%
+  filter(barcode %in% colnames(norm_data))
+rm(c2l)
+gc()
 
-message("Loading ligand-receptor resource (OmnipathR)")
-lr_net <- import_intercell_network(
-  interactions_param = list(datasets = c("ligrecextra", "omnipath", "pathwayextra")),
-  transmitter_param = list(parent = "ligand"),
-  receiver_param = list(parent = "receptor")
+if (nrow(sec) != section$n_spots) {
+  stop("matched ", nrow(sec), " spots but 09a0 counted ", section$n_spots,
+       " -- inputs changed since 09a0 ran; rerun 09a0_misty_setup.R first")
+}
+
+barcodes <- sec$barcode
+
+geometry <- sec %>%
+  # x/y names: deldir (used by add_juxtaview) looks for x and y columns
+  dplyr::select(x = pxl_col_in_fullres, y = pxl_row_in_fullres) %>%
+  as.data.frame()
+rownames(geometry) <- barcodes
+
+# Radii, as in MistyRStructuralAnalysisPipelineC2L.Rmd
+geom_dist <- as.matrix(distances(geometry))
+dist_nn <- apply(geom_dist, 1, function(x) (sort(x)[2]))
+rm(geom_dist)
+gc()
+para_l <- ceiling(mean(dist_nn + sd(dist_nn)))
+juxta_r <- ceiling(JUXTA_MULT * median(dist_nn))
+ligand_l <- LIGAND_MULT * para_l
+
+# Jittered copy for add_juxtaview()'s triangulation only (see
+# JUXTA_JITTER_FRAC); seeded by section so reruns are identical.
+set.seed(sum(utf8ToInt(code)))
+jit <- JUXTA_JITTER_FRAC * median(dist_nn)
+juxta_geometry <- geometry
+juxta_geometry$x <- juxta_geometry$x + runif(nrow(geometry), -jit, jit)
+juxta_geometry$y <- juxta_geometry$y + runif(nrow(geometry), -jit, jit)
+
+# Composition
+comp <- sec %>%
+  dplyr::select(all_of(res$comp_cols)) %>%
+  as.data.frame()
+colnames(comp) <- res$celltype_clean
+rownames(comp) <- barcodes
+
+# Expression -- only the genes any view needs, densified for this section
+expr_genes <- unique(c(res$progeny_genes, res$ligands, res$receptors))
+expr <- as.matrix(norm_data[expr_genes, barcodes])
+
+# PROGENy pathway activity (genes x spots in, long table out)
+path <- run_mlm(expr[res$progeny_genes, , drop = F], progeny_net,
+                .source = "source", .target = "target", .mor = "weight",
+                minsize = 5) %>%
+  pivot_wider(id_cols = condition, names_from = source, values_from = score) %>%
+  column_to_rownames("condition")
+path <- path[barcodes, , drop = F]
+colnames(path) <- sanitize_names(colnames(path))
+
+lig <- as.data.frame(t(expr[res$ligands, , drop = F]))
+colnames(lig) <- sanitize_names(res$ligands)
+rec <- as.data.frame(t(expr[res$receptors, , drop = F]))
+colnames(rec) <- sanitize_names(res$receptors)
+rm(expr)
+gc()
+
+# Neighborhood views ----------------------------------------------------------
+
+message("  composition views")
+comp_nb <- misty_neighbor_views(comp, geometry, juxta_geometry, juxta_thr = juxta_r,
+                                para_l = para_l, juxta_prefix = "cj_", para_prefix = "cp_")
+message("  pathway views")
+path_nb <- misty_neighbor_views(path, geometry, juxta_geometry, juxta_thr = juxta_r,
+                                para_l = para_l, juxta_prefix = "pj_", para_prefix = "pp_")
+message("  ligand paraview")
+lig_nb <- misty_neighbor_views(lig, geometry, para_l = ligand_l, para_prefix = "lp_")
+
+views <- list(
+  comp = comp,
+  comp_juxta = comp_nb$juxta,
+  comp_para = comp_nb$para,
+  path = path,
+  path_juxta = path_nb$juxta,
+  path_para = path_nb$para,
+  lig_para = lig_nb$para,
+  rec = rec
 )
-if (!all(c("source_genesymbol", "target_genesymbol") %in% colnames(lr_net))) {
-  stop("import_intercell_network() output lacks source_genesymbol/target_genesymbol -- ",
-       "check OmnipathR's current column names")
-}
-lr_pairs_all <- lr_net %>%
-  distinct(source_genesymbol, target_genesymbol)
+stopifnot(all(map_lgl(views, ~ identical(rownames(.x), barcodes))))
 
-sections <- list()
+section_obj <- list(
+  tissue = tissue,
+  code = code,
+  sample = section$sample,
+  group = section$group,
+  barcodes = barcodes,
+  region = setNames(sec$region, barcodes),
+  geometry = geometry,
+  views = views,
+  params = list(median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
+                para_l_px = para_l, ligand_l_px = ligand_l,
+                juxta_jitter_px = jit, label_type = setup$label_type)
+)
+saveRDS(section_obj, file = section_file)
 
-# Per tissue ------------------------------------------------------------------
+write.csv(tibble(tissue = tissue, code = code, sample = section$sample, group = section$group,
+                 n_spots = length(barcodes),
+                 n_GM = sum(sec$region == "GM"), n_WM = sum(sec$region == "WM"),
+                 median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
+                 para_l_px = para_l, ligand_l_px = ligand_l,
+                 n_pathways = ncol(path), file = section_file),
+          file = paste0(data_dir, "section_info/", tissue, "_", code, ".csv"), row.names = F)
 
-for (tissue in TISSUES) {
+write.csv(path %>%
+            rownames_to_column("barcode") %>%
+            mutate(tissue = tissue, code = code),
+          file = paste0(results_dir, "progeny/", tissue, "_", code, ".csv"), row.names = F)
 
-  combo <- paste0(tissue, "_", label_type)
-  message(paste0("=== ", combo, " ==="))
-
-  c2l <- read.csv(paste0("results/07_c2l/", combo, "/c2l_spot_metadata.csv"),
-                  row.names = 1, check.names = F) %>%
-    dplyr::select(matches("^prop_q05_")) %>%
-    rownames_to_column("barcode")
-
-  # All of this tissue's spots with C2L composition and expression,
-  # every region (Meninges/Nerve bundle included): views are whole-section.
-  full <- meta %>%
-    filter(tissue == !!tissue) %>%
-    inner_join(c2l, by = "barcode") %>%
-    filter(barcode %in% colnames(norm_data))
-  message(paste0("  ", nrow(full), " spots matched to C2L composition and expression ",
-                 "(", sum(meta$tissue == tissue), " in metadata)"))
-
-  comp_cols <- colnames(full)[str_starts(colnames(full), "prop_q05_")]
-  celltype_raw <- str_remove(comp_cols, "^prop_q05_")
-  celltype_clean <- sanitize_names(celltype_raw)
-  write.csv(tibble(cell_type = celltype_raw, misty_name = celltype_clean),
-            file = paste0(results_dir, tissue, "_cell_type_names.csv"), row.names = F)
-
-  # Tissue-level ligand/receptor detection filter (same lists for every
-  # section of this tissue).
-  lr_genes <- intersect(unique(c(lr_pairs_all$source_genesymbol, lr_pairs_all$target_genesymbol)),
-                        rownames(norm_data))
-  detect_frac <- rowSums(binarize(norm_data[lr_genes, full$barcode], threshold = 0)) /
-    nrow(full)
-  detected <- names(detect_frac)[detect_frac >= MIN_DETECT]
-
-  ligands <- intersect(unique(lr_pairs_all$source_genesymbol), detected)
-  receptors <- intersect(unique(lr_pairs_all$target_genesymbol), detected)
-  message(paste0("  ", length(ligands), " ligands and ", length(receptors),
-                 " receptors detected in >= ", MIN_DETECT * 100, "% of spots"))
-  if (length(ligands) == 0 || length(receptors) == 0) {
-    stop("no ligands or receptors pass the detection filter in ", tissue)
-  }
-
-  write.csv(tibble(gene = ligands, misty_name = sanitize_names(ligands),
-                   detect_frac = detect_frac[ligands]),
-            file = paste0(results_dir, tissue, "_ligands.csv"), row.names = F)
-  write.csv(tibble(gene = receptors, misty_name = sanitize_names(receptors),
-                   detect_frac = detect_frac[receptors]),
-            file = paste0(results_dir, tissue, "_receptors.csv"), row.names = F)
-  # Known pairs among the kept genes, for annotating 09b's ligand ->
-  # receptor importances downstream.
-  write.csv(lr_pairs_all %>%
-              filter(source_genesymbol %in% ligands, target_genesymbol %in% receptors) %>%
-              mutate(ligand_misty = sanitize_names(source_genesymbol),
-                     receptor_misty = sanitize_names(target_genesymbol)),
-            file = paste0(results_dir, tissue, "_lr_pairs.csv"), row.names = F)
-
-  progeny_genes <- intersect(unique(progeny_net$target), rownames(norm_data))
-  expr_genes <- unique(c(progeny_genes, ligands, receptors))
-
-  tissue_dir <- paste0(data_dir, tissue, "/")
-  dir.create(tissue_dir, showWarnings = F, recursive = T)
-
-  path_all <- list()
-
-  for (code in unique(full$code)) {
-
-    message(paste0("  ", code))
-    section_file <- paste0(tissue_dir, code, ".rds")
-
-    if (!is.null(ONLY_CODES) && !(code %in% ONLY_CODES)) {
-      if (file.exists(section_file)) {
-        obj <- readRDS(section_file)
-        sections[[paste0(tissue, "_", code)]] <- section_row(obj, section_file)
-        path_all[[code]] <- obj$views$path %>%
-          rownames_to_column("barcode") %>%
-          mutate(code = code)
-        message("    reused saved views (not in ONLY_CODES)")
-      } else {
-        message("    not in ONLY_CODES and no saved views -- left out of sections.csv")
-      }
-      next
-    }
-
-    tryCatch({
-
-      sec <- full %>% filter(code == !!code)
-      barcodes <- sec$barcode
-
-      geometry <- sec %>%
-        # x/y names: deldir (used by add_juxtaview) looks for x and y columns
-        dplyr::select(x = pxl_col_in_fullres, y = pxl_row_in_fullres) %>%
-        as.data.frame()
-      rownames(geometry) <- barcodes
-
-      # Radii, as in MistyRStructuralAnalysisPipelineC2L.Rmd
-      geom_dist <- as.matrix(distances(geometry))
-      dist_nn <- apply(geom_dist, 1, function(x) (sort(x)[2]))
-      rm(geom_dist)
-      para_l <- ceiling(mean(dist_nn + sd(dist_nn)))
-      juxta_r <- ceiling(JUXTA_MULT * median(dist_nn))
-      ligand_l <- LIGAND_MULT * para_l
-
-      # Jittered copy for add_juxtaview()'s triangulation only (see
-      # JUXTA_JITTER_FRAC); seeded by section so reruns are identical.
-      set.seed(sum(utf8ToInt(code)))
-      jit <- JUXTA_JITTER_FRAC * median(dist_nn)
-      juxta_geometry <- geometry
-      juxta_geometry$x <- juxta_geometry$x + runif(nrow(geometry), -jit, jit)
-      juxta_geometry$y <- juxta_geometry$y + runif(nrow(geometry), -jit, jit)
-
-      # Composition
-      comp <- sec %>%
-        dplyr::select(all_of(comp_cols)) %>%
-        as.data.frame()
-      colnames(comp) <- celltype_clean
-      rownames(comp) <- barcodes
-
-      # Expression -- only the genes any view needs, densified per section
-      expr <- as.matrix(norm_data[expr_genes, barcodes])
-
-      # PROGENy pathway activity (genes x spots in, long table out)
-      path <- run_mlm(expr[progeny_genes, , drop = F], progeny_net,
-                      .source = "source", .target = "target", .mor = "weight",
-                      minsize = 5) %>%
-        pivot_wider(id_cols = condition, names_from = source, values_from = score) %>%
-        column_to_rownames("condition")
-      path <- path[barcodes, , drop = F]
-      pathway_raw <- colnames(path)
-      colnames(path) <- sanitize_names(colnames(path))
-
-      lig <- as.data.frame(t(expr[ligands, , drop = F]))
-      colnames(lig) <- sanitize_names(ligands)
-      rec <- as.data.frame(t(expr[receptors, , drop = F]))
-      colnames(rec) <- sanitize_names(receptors)
-
-      comp_nb <- misty_neighbor_views(comp, geometry, juxta_geometry, juxta_thr = juxta_r,
-                                      para_l = para_l, juxta_prefix = "cj_", para_prefix = "cp_")
-      path_nb <- misty_neighbor_views(path, geometry, juxta_geometry, juxta_thr = juxta_r,
-                                      para_l = para_l, juxta_prefix = "pj_", para_prefix = "pp_")
-      lig_nb <- misty_neighbor_views(lig, geometry, para_l = ligand_l, para_prefix = "lp_")
-
-      views <- list(
-        comp = comp,
-        comp_juxta = comp_nb$juxta,
-        comp_para = comp_nb$para,
-        path = path,
-        path_juxta = path_nb$juxta,
-        path_para = path_nb$para,
-        lig_para = lig_nb$para,
-        rec = rec
-      )
-
-      section_obj <- list(
-        tissue = tissue,
-        code = code,
-        sample = unique(sec$sample),
-        group = unique(sec$group),
-        barcodes = barcodes,
-        region = setNames(sec$region, barcodes),
-        geometry = geometry,
-        views = views,
-        params = list(median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
-                      para_l_px = para_l, ligand_l_px = ligand_l,
-                      juxta_jitter_px = jit, label_type = label_type)
-      )
-      saveRDS(section_obj, file = section_file)
-
-      path_all[[code]] <- path %>%
-        rownames_to_column("barcode") %>%
-        mutate(code = code)
-
-      sections[[paste0(tissue, "_", code)]] <- section_row(section_obj, section_file)
-
-    }, error = function(e) {
-      message(paste0("    Skipping ", code, " -- view building failed: ", conditionMessage(e)))
-    })
-  }
-
-  # Spot-level PROGENy scores for the whole tissue, for direct follow-up
-  # analyses (e.g. pathway activity vs. focal-cell abundance in R).
-  if (length(path_all) > 0) {
-    write.csv(bind_rows(path_all),
-              file = paste0(results_dir, tissue, "_progeny_scores.csv"), row.names = F)
-  }
-}
-
-# Section manifest -- 09b's SLURM array index is a row of this table.
-sections <- bind_rows(sections) %>%
-  arrange(tissue, code) %>%
-  mutate(task_id = row_number(), .before = 1)
-write.csv(sections, file = paste0(data_dir, "sections.csv"), row.names = F)
-write.csv(sections, file = paste0(results_dir, "sections.csv"), row.names = F)
-
-message(paste0("Wrote views for ", nrow(sections), " sections -- set 09b's --array to 1-",
-               nrow(sections)))
 message("Done")

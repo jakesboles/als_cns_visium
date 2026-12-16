@@ -2,30 +2,35 @@
 #SBATCH --account b1042
 #SBATCH --partition genomics
 #SBATCH --job-name 09a_misty_views
+#SBATCH --array=1-47
 #SBATCH --nodes 1
 #SBATCH --ntasks-per-node 1
 #SBATCH --cpus-per-task 8
 #SBATCH --mem 64GB
-#SBATCH --time 24:00:00
-#SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%j.log
+#SBATCH --time 12:00:00
+#SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%A_%a.log
 #SBATCH --verbose
 
-# One job, not an array: loops over sections. The juxta/paraviews come
-# from mistyR's own add_juxtaview()/add_paraview(), which loop over spots
-# through furrr; --cpus-per-task sets the script's future plan (one worker
-# per CPU). The untruncated Gaussian paraview of the ligand table (every
-# spot weighted against every other spot, hundreds of ligand columns) is
-# the slowest part. Memory covers one section's dense expression block
-# plus the pairwise distance matrix used for the radii. Unmeasured --
-# check `seff <jobid>` after the first run; if more workers turn out
-# slower, set --cpus-per-task 1.
+# One task per section = one row of data/09a0_misty_setup/sections.csv.
+# 1-47 assumes 24 mcx + 23 sc CNS sections; 09a0 prints the real count --
+# change --array to match. A task past the table's end, or whose views are
+# already saved (OVERWRITE <- FALSE in the script), exits cleanly, so
+# resubmitting the whole array only rebuilds missing/failed sections. To
+# rerun specific tasks: sbatch --array=1,7,30 jobs/09a_misty_views.sh
 #
-# get_progeny()/import_intercell_network() download from OmniPath. If
-# compute nodes can't reach the internet, run the script once on a login
-# node (or just those two calls) to fill OmnipathR's cache first.
+# Submit after 09a0:  sbatch --dependency=afterok:<09a0 jobid> jobs/09a_misty_views.sh
 #
-# Prints the number of sections at the end: 09b's --array must match it
-# (data/09a_misty_views/sections.csv has one row per array task).
+# Was one 64GB job looping over every section, which ran out of memory
+# after ~23 sections; each task now holds a single section. Per task, the
+# largest pieces are that section's dense expression block (PROGENy +
+# ligand/receptor genes x its spots), its spot-by-spot distance matrix
+# for the vignette's radius formula (~1 GB at 12k spots), and the
+# untruncated ligand paraview, whose per-spot loop runs across
+# --cpus-per-task furrr workers (forked, so some memory is duplicated per
+# worker). 64GB per task is a generous, unmeasured start for the largest
+# sections -- check `seff <jobid>_<task>` on a few tasks (especially the
+# biggest mcx sections) and lower it, or lower --cpus-per-task if forks
+# push memory up. Time is per task now, not for all sections.
 
 module load R/4.4.0
 module load hdf5/1.14.1-2-gcc-12.3.0

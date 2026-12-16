@@ -11,12 +11,15 @@
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%A_%a.log
 #SBATCH --verbose
 
-# One task per section = one row of data/09a_misty_views/sections.csv.
-# 1-47 assumes 24 mcx + 23 sc CNS sections; 09a prints the real count at
+# One task per section = one row of data/09a0_misty_setup/sections.csv.
+# 1-47 assumes 24 mcx + 23 sc CNS sections; 09a0 prints the real count at
 # the end -- change --array to match. A task index past the table's end
 # exits cleanly, so an over-long array wastes nothing.
 #
-# Submit after 09a finishes:  sbatch --dependency=afterok:<09a jobid> jobs/09b_misty_fit.sh
+# Submit after the whole 09a array finishes:
+#   sbatch --dependency=afterok:<09a array jobid> jobs/09b_misty_fit.sh
+# A task whose section has no saved views exits with status 1 (shows as
+# FAILED), so it can be resubmitted once 09a is fixed for that section.
 #
 # Each task fits 5 models x 3 target domains (all, GM, WM). The lr model
 # (one random forest per receptor, hundreds of receptors) dominates the

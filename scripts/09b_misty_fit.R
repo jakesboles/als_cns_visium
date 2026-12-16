@@ -1,5 +1,5 @@
 # MISTy (mistyR), step 2 of 3: fit every model for ONE section (SLURM
-# array task = one row of 09a's sections.csv), in each of three target
+# array task = one row of 09a0_misty_setup.R's sections.csv), in each of three target
 # domains, from the views 09a_misty_views.R already saved.
 #
 # Models (MODELS table below -- add a row to add a model):
@@ -69,7 +69,7 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-views_dir <- "data/09a_misty_views/"
+setup_dir <- "data/09a0_misty_setup/"  # sections.csv (task_id -> section) lives here
 data_dir <- "data/09b_misty_fit/"
 dir.create(paste0(data_dir, "manifest/"), showWarnings = F, recursive = T)
 dir.create(paste0(data_dir, "target_stats/"), showWarnings = F, recursive = T)
@@ -112,7 +112,7 @@ MODELS <- tribble(
 # Section for this task -------------------------------------------------------
 
 task_id <- as.integer(Sys.getenv("SLURM_ARRAY_TASK_ID", unset = "1"))
-sections <- read.csv(paste0(views_dir, "sections.csv"))
+sections <- read.csv(paste0(setup_dir, "sections.csv"))
 if (task_id > nrow(sections)) {
   message(paste0("Task ", task_id, " > ", nrow(sections), " sections in sections.csv -- nothing to do"))
   quit(save = "no", status = 0)
@@ -121,6 +121,12 @@ section <- sections[task_id, ]
 message(paste0("Task ", task_id, ": ", section$tissue, " ", section$code,
                " (", section$group, ", donor ", section$sample, ")"))
 
+if (!file.exists(section$file)) {
+  # 09a's task for this section failed or hasn't run; exit non-zero so it
+  # shows as FAILED in sacct rather than silently producing nothing.
+  message(paste0("No saved views at ", section$file, " -- rerun 09a for task ", task_id))
+  quit(save = "no", status = 1)
+}
 sec <- readRDS(section$file)
 stopifnot(all(map_lgl(sec$views, ~ identical(rownames(.x), sec$barcodes))))
 
