@@ -6,3 +6,4 @@ envs/*
 __pycache__/
 logs/*
 figures/*
+omnipathr-log/*
