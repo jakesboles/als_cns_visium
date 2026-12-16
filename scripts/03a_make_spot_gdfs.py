@@ -9,10 +9,7 @@ from shapely.geometry import Point
 from tifffile import imread
 import matplotlib.pyplot as plt
 
-# Print output is redirected to a SLURM log file rather than a terminal, so
-# it's block-buffered by default and won't show up until the buffer fills or
-# the job ends -- this forces line buffering so `tail -f` on the log reflects
-# progress in real time.
+# Line-buffer stdout for the SLURM log
 sys.stdout.reconfigure(line_buffering=True)
 
 os.chdir("/gpfs/projects/b1169/boles/als_cns_visium")
@@ -35,37 +32,16 @@ sample_ids = [
 "JSB171-2", "JSB171-3", "JSB171-4", "JSB171-5", "JSB171-6", "JSB171-7", "JSB171-8", "JSB171-9"
 ]
 
-# ST spot radius in pixels is read per-sample from Space Ranger's own
-# scalefactors_json.json (spot_diameter_fullres / 2) rather than hardcoded,
-# since it's derived by Space Ranger from that sample's own fiducial
-# markers and isn't guaranteed to be identical across scans/batches (this
-# project's cohort spans multiple CytAssist runs -- see master.xlsx's
-# cytassist_sn column). A previously hardcoded radius = 55 (the spot
-# diameter in *microns*, not pixels) undersized every spot's true pixel
-# footprint by a meaningful margin -- confirmed against a real
-# scalefactors_json.json, spot_diameter_fullres there was 120.34 (radius
-# ~60.17), not 110 (radius 55) -- which was silently excluding annotations
-# that fall in the outer ~9% of a spot's true radius from every
-# touches/contains check downstream (03b/03c's .intersects() calls).
-
+# Per-sample spot radius in pixels, read from Space Ranger's scalefactors_json.json
 def get_spot_radius(sample):
   path = f"{spaceranger_dir}{sample}/outs/spatial/scalefactors_json.json"
   with open(path) as f:
     scalefactors = json.load(f)
   return scalefactors["spot_diameter_fullres"] / 2
 
-# The combined QC figure below stacks one panel per sample into a single
-# file; each panel's crop is downsampled by this factor before plotting so
-# ~47 full-res image crops don't all have to be held/rendered at full
-# resolution at once. Fine for a by-eye overview, not meant for pixel-level
-# inspection -- the full-res crop is still recomputed fresh here each time
-# from the source tiff if that's ever needed.
+# Downsample factor for image crops in the combined QC figure
 DOWNSAMPLE = 5
 
-# Saved as PNG rather than PDF: a PDF keeps every spot as a separate vector
-# path, which balloons file size fast once a figure has dozens of panels
-# each with thousands of spots. A rasterized PNG at this DPI stays small
-# regardless of spot count.
 PLOT_DPI = 150
 
 print(f"Processing {len(sample_ids)} samples")
@@ -86,24 +62,18 @@ for i, sample in enumerate(sample_ids):
   radius = get_spot_radius(sample)
   print(f"  Spot radius: {radius:.2f} px")
 
-  # Load Space Ranger coordinates, keeping only spots actually called as
-  # over tissue -- carrying the rest along is dead weight in every step
-  # downstream (the GDF, the spatial join in 03b, the plots).
+  # Load Space Ranger coordinates, keeping only spots called as over tissue
   coords = pd.read_csv(f"{spaceranger_dir}{sample}/outs/spatial/tissue_positions.csv")
   coords = coords[coords["in_tissue"] == 1]
 
-  # Extract x,y coordinates. `barcode` is kept as a plain column rather than
-  # the index, so it survives a round-trip through any file format
-  # unambiguously instead of depending on that format's index handling.
+  # Extract x,y coordinates, with barcode as a plain column
   spot_gdf = gpd.GeoDataFrame({"geometry": [Point(x,y) for x,y in zip(coords['pxl_col_in_fullres'], coords['pxl_row_in_fullres'])],
                                "barcode": [sample + "_" + bc for bc in coords['barcode']]})
 
   # Construct ST spots
   spot_gdf['geometry'] = spot_gdf.geometry.buffer(radius)
 
-  # Save ST GDF as GeoParquet -- a single file, no attribute field name
-  # truncation, and no ambiguity about whether the index survives the
-  # round-trip (it doesn't matter here since barcode is a real column).
+  # Save ST GDF as GeoParquet
   os.makedirs(f"{sample_dir}gdf_spots", exist_ok = True)
   spot_gdf.to_parquet(f"{sample_dir}gdf_spots/gdf.parquet")
 
@@ -124,8 +94,6 @@ for i, sample in enumerate(sample_ids):
 
   ax = axes[i]
 
-  # Boundaries of min pixels: miny-0.5 to miny+0.5; minx-0.5 to minx+0.5
-  # Boundaries of max pixels: maxy-1.5 to maxy-0.5; maxx-1.5 to maxx-0.5
   ax.imshow(img_window[::DOWNSAMPLE, ::DOWNSAMPLE], extent=[minx-0.5, maxx-0.5, maxy-0.5, miny-0.5]) # left, right, bottom, top
 
   # Plot ST spots

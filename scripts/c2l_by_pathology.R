@@ -6,18 +6,7 @@ suppressMessages({
   library(multcomp)
 })
 
-# Sister script to c2l_downstream_analysis.R: same per-spot `q05_<celltype>`
-# mixed-model machinery, but tests pathology-feature status (pTDP+/-,
-# pGA+/-) instead of disease group. Two independent analyses, not a single
-# unified one -- see each section below for why.
-#
-# emm_options(lmerTest.limit = Inf) carried over from that script for the
-# same reason -- with thousands of spots per model, emmeans::joint_tests()
-# silently falls back to asymptotic (df2 = Inf) inference above its
-# hard-coded 3000-observation default, regardless of fitting with
-# lmerTest::lmer(). See that script's own header for the full root-cause
-# writeup (confirmed directly against emmeans's source) -- not repeated
-# here.
+# Raise emmeans's observation-count limit so joint_tests() uses Satterthwaite df, not asymptotic
 emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
@@ -30,8 +19,7 @@ dir.create(results_out,
 
 label_type <- "microglia_subtypes" # change if wanting to use microglia subtypes
 
-# Load C2L metadata + Seurat metadata, same pattern as
-# c2l_downstream_analysis.R -------------------------------------------------
+# Load C2L metadata + Seurat metadata
 
 mcx_c2l <- read.csv(paste0(results_root, "/mcx_", label_type, "/c2l_spot_metadata.csv"),
                     row.names = 1) %>%
@@ -49,22 +37,18 @@ sc_meta <- read.csv("data/06_c2l_object_prep/sc_spatial_cell_metadata.csv",
                     row.names = 1) %>%
   rownames_to_column("barcode")
 
-# Joined explicitly by barcode rather than cbind()'d positionally -- same
-# reasoning as c2l_downstream_analysis.R's own fix.
+# Join explicitly by barcode rather than relying on row order
 mcx_full <- inner_join(mcx_meta, mcx_c2l %>% rownames_to_column("barcode"), by = "barcode")
 message(paste0(nrow(mcx_full), " of ", nrow(mcx_meta), " mcx spots matched to C2L predictions"))
 
 sc_full <- inner_join(sc_meta, sc_c2l %>% rownames_to_column("barcode"), by = "barcode")
 message(paste0(nrow(sc_full), " of ", nrow(sc_meta), " sc spots matched to C2L predictions"))
 
-# GM only, everywhere -- per explicit request, same WM-exclusion as
-# deseq2_by_pathology.R's own pathology comparisons.
+# Restrict to GM everywhere
 mcx_full <- mcx_full %>% filter(region == "GM")
 sc_full <- sc_full %>% filter(region == "GM")
 
-# Same shared/unique cell-type split as c2l_downstream_analysis.R, and for
-# the same reason: a cell type only present in one tissue's reference has
-# no cross-tissue comparison to make, so it can't carry a `tissue` term.
+# Split cell types shared across tissues vs. unique to one
 mcx_cells <- colnames(mcx_c2l)[str_starts(colnames(mcx_c2l), "q05")] %>%
   str_remove_all("q05_")
 
@@ -80,15 +64,7 @@ emm <- list()
 stats <- list()
 joint_tests_list <- list()
 
-# ===========================================================================
-# pTDP: both tissues, ALS subtypes kept separate, Controls excluded --------
-# ===========================================================================
-# Controls have zero pTDP+ spots at all (pTDP-43 pathology is ALS-specific),
-# so they can't enter a model where `ptdp` is a fixed effect -- group here
-# is {sALS, C9orf72} only, confirmed with the user rather than assumed.
-# Kept as two distinct levels (not merged into one "ALS" group) so
-# tissue*group*ptdp can actually ask whether the pTDP effect differs by
-# ALS subtype, not just by tissue.
+# pTDP: both tissues, ALS subtypes kept separate, Controls excluded
 
 mcx_ptdp <- mcx_full %>%
   filter(group %in% c("sALS", "C9orf72")) %>%
@@ -100,10 +76,7 @@ sc_ptdp <- sc_full %>%
   mutate(group = factor(group, levels = c("sALS", "C9orf72")),
          ptdp = factor(ptdp, levels = c(FALSE, TRUE)))
 
-# Shared cells: full tissue*group*ptdp model ---------------------------------
-# (1 | sample/code), not (1 | sample) -- a donor can contribute sections
-# from both tissues here, same reasoning as c2l_downstream_analysis.R's own
-# shared-cell loop.
+# Shared cells: full tissue*group*ptdp model
 
 for (cell in shared_cells) {
 
@@ -117,11 +90,7 @@ for (cell in shared_cells) {
 
   formula <- as.formula(paste0("log1p(q05_", cell, ") ~ tissue * group * ptdp + log1p(total_estimated_cells_q05) + (1 | sample/code) + (1 | sample:code:ptdp)"))
 
-  # This is a saturated 2(tissue) x 2(group) x 2(ptdp) model -- a sparse
-  # cell of that design (e.g. few sc/C9orf72/pTDP+ spots) can fail to
-  # converge for a given cell type without that being a problem with any
-  # other cell type's fit, so each one is caught and skipped rather than
-  # killing the whole run.
+  # Isolate one cell type's fit failure from the rest
   tryCatch({
 
     fit[[key]] <- lmerTest::lmer(formula, data = tab)
@@ -148,11 +117,7 @@ for (cell in shared_cells) {
   })
 }
 
-# MCX-unique / SC-unique cells: no tissue term possible ----------------------
-# (1 | sample) -- single tissue, and per the user, a donor contributes
-# only one section per tissue, so there's no section-within-donor
-# replication to nest here (same reasoning as c2l_downstream_analysis.R's
-# own tissue-unique-cell loops).
+# MCX-unique / SC-unique cells: no tissue term possible
 
 for (tissue_name in c("mcx", "sc")) {
 
@@ -170,6 +135,7 @@ for (tissue_name in c("mcx", "sc")) {
 
     formula <- as.formula(paste0("log1p(q05_", cell, ") ~ group * ptdp + log1p(total_estimated_cells_q05) + (1 | sample) + (1 | sample:ptdp)"))
 
+    # Isolate one cell type's fit failure from the rest
     tryCatch({
 
       fit[[key]] <- lmerTest::lmer(formula, data = tab)
@@ -197,14 +163,7 @@ for (tissue_name in c("mcx", "sc")) {
   }
 }
 
-# ===========================================================================
-# pGA: MCX only, C9orf72 only -- a separate, simpler topic -----------------
-# ===========================================================================
-# No sc_pga Halo annotation category yet, and pGA (poly-GA) is specific to
-# the C9orf72 repeat expansion, so sALS/Control donors aren't expected to
-# have pGA pathology to compare at all -- restricting to mcx + C9orf72
-# leaves no tissue or group variation to model, so this is just a plain
-# feature comparison, not a 3-way design.
+# pGA: MCX only, C9orf72 only
 
 mcx_pga <- mcx_full %>%
   filter(group == "C9orf72") %>%
@@ -260,13 +219,7 @@ write.csv(stats_df,
           file = paste0(results_out, "lmer_group_comparisons_by_pathology.csv"),
           row.names = F)
 
-# neg_log10_p: same reasoning as c2l_downstream_analysis.R's own addition
-# -- with this many spots, joint_tests()'s p.value can underflow to
-# exactly 0 in double precision for a large enough F-statistic, a real
-# floating-point floor in pf()'s own computation, not a write.csv
-# formatting issue. Computed directly from the already-saved
-# F.ratio/df1/df2 via pf(..., log.p = TRUE), which stays finite past that
-# underflow point.
+# neg_log10_p avoids the underflow of raw p.value to exactly 0 at this N
 joint_tests_df <- list_rbind(compact(joint_tests_list)) %>%
   dplyr::rename("term" = "model term") %>%
   mutate(neg_log10_p = -pf(F.ratio, df1, df2, lower.tail = FALSE, log.p = TRUE) / log(10))

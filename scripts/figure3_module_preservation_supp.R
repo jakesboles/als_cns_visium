@@ -1,122 +1,3 @@
-# FIRST-PASS supplemental figure summarizing scRNAseq-microglia <->
-# Visium module preservation, explicitly a rough starting point per
-# user request ("start here and we'll edit bit by bit"), not a
-# finished deliverable -- modeled on als_cns_scrnaseq's most recent
-# bipartite-module figure, r_scripts/figure2_microglia-
-# muscle_module_preservation_supp.R, which pairs two independently-
-# fit co-expression networks by gene overlap (one-sided Fisher test,
-# BH-adjusted) and renders the overlap as a bipartite graph: modules
-# from one network on the left, the other on the right, edges sized by
-# overlap odds ratio, nodes filled by each module's own disease-effect
-# t-statistic from a cached per-module lmer() fit.
-#
-# What's genuinely analogous here vs. what had to be adapted, since
-# this project has no equivalent of that script's 5-network comparison
-# matrix (there's only one native Visium network to compare against):
-#
-# - "Left" network: the scRNAseq sibling repo's own microglial consensus
-#   WGCNA modules (gene membership from als_cns_scrnaseq/results/
-#   wgcna_consensus/Microglia/modules.csv, same absolute cross-repo
-#   path wgcna_scnrnaseq_module_scores.R already reads). "Right"
-#   network: this project's own Visium consensus WGCNA modules
-#   (results/wgcna_consensus/modules.csv). Only one pair, since
-#   there's only one native Visium network to compare against -- unlike
-#   the sibling script's 5-network grid, there's no split-tile
-#   preservation heatmap here, just the one bipartite map.
-# - Gene-overlap edges translate directly: one-sided Fisher test (H1:
-#   more overlap than chance) per (left module, right module) pair,
-#   universe = genes present in both module tables (grey included, same
-#   as the template), BH-adjusted across all pairs in the map.
-# - Preservation-based edge linetype DOES apply here, corrected after
-#   initially assuming (wrongly) that no NetRep run existed for this
-#   pair: scripts/wgcna_module_preservation_with_scrna.R (SLURM array
-#   via jobs/wgcna_module_preservation_with_sc.sh +
-#   wgcna_module_preservation_with_sc_params.txt) already ran
-#   NetRep::ModulePreservationNetRep() between this project's own
-#   Visium consensus network and the sc repo's Microglia consensus
-#   network, in BOTH directions, saving results/wgcna_cross_modality/
-#   pvals_<ref>_into_<query>.csv (+ an observed_*.csv counterpart) per
-#   direction. The direction this figure needs -- are the LEFT
-#   network's (sc Microglia's) modules preserved when tested against
-#   the RIGHT network's (Visium's) data -- is params.txt's row 2
-#   (name1 = "Microglia", name2 = "spatial"), i.e.
-#   results/wgcna_cross_modality/pvals_Microglia_into_spatial.csv. The
-#   reverse direction (pvals_spatial_into_Microglia.csv, Visium modules
-#   tested in the sc microglia data) also exists but isn't used here --
-#   this bipartite map is oriented left-to-right, not symmetric.
-#   preservation_rule/preservation_adjust below reuse the template's own
-#   two settings/definitions verbatim ("max" = NetRep's own
-#   recommendation, a module counts as preserved only if every one of
-#   its 7 preservation statistics passes; BH-adjusted within this one
-#   pairing) rather than introducing a third option.
-# - Node fill (disease-effect t-statistic, sALS/C9orf72 vs. Control)
-#   is NOT computed the same way for both sides, because the two
-#   module score tables these modules come from differ in one important
-#   way: unlike the template (where every network's own LMM used that
-#   network's own native cell population), the LEFT network's scores
-#   here (results/wgcna_cross_modality/module_scores_ucell.csv, from
-#   wgcna_scnrnaseq_module_scores.R) are the sc microglial modules'
-#   genes scored ON VISIUM SPOTS, not on the sc repo's own single cells
-#   -- i.e. both "networks" being compared are ultimately evaluated on
-#   the SAME underlying Visium spot population, just with two different
-#   gene-set definitions (one externally defined from scRNAseq, one
-#   natively discovered in this project's own data). That's actually
-#   the point of a module-PRESERVATION figure (does an externally
-#   defined program still show a spatial/disease signal when scored on
-#   this project's own spots?), so the LEFT network's LMM uses the
-#   cross-modality score table + this project's own compartment
-#   structure, not anything from the sc repo's native brain/spinal-cord
-#   LMM. For the RIGHT network (this project's own native Visium
-#   modules), the per-module lmer() fits ALREADY EXIST --
-#   wgcna_consensus_analysis.R already fit and saved
-#   data/wgcna_consensus/lmer_fits.rds with this exact formula, so
-#   those are read back and reused rather than refit from scratch (same
-#   "fit once" spirit as the template's own caching, just reusing an
-#   existing cache instead of building a new one). Only the LEFT
-#   network's fits are new work for this script.
-# - Both LMMs (existing and newly-fit) use the identical formula
-#   wgcna_consensus_analysis.R already established for this project's
-#   consensus WGCNA: active_module ~ group * compartment +
-#   (1 | sample/code) + (1 | sample:compartment), restricted to
-#   region %in% c("GM", "WM") (the domain the Visium consensus network
-#   itself was built on). This is a reused, not a new, modeling
-#   decision. UPDATED alongside wgcna_consensus_analysis.R, per explicit
-#   user request for one consistent modeling approach throughout the
-#   project: both the formula's (1 | sample:compartment) term and the
-#   lmerTest::lmer()/emm_options(lmerTest.limit = Inf) switch below are
-#   mirrored from that script (which itself now mirrors
-#   c2l_downstream_analysis.R -- see each script's own header for the
-#   full chain). The RIGHT network's fits are read back from
-#   wgcna_consensus_analysis.R's own already-updated lmer_fits.rds, so
-#   they automatically carry this change; only the LEFT network's
-#   fit_module() needed editing directly, below.
-# - STALE-CACHE RISK, flagged rather than silently handled: this script
-#   caches its own fit results to data_dir/module_preservation_lmm.csv
-#   and .../module_preservation_joint_tests.csv (see the file.exists()
-#   check below) and reuses them on a rerun rather than refitting. Any
-#   copy of those two files already on disk from BEFORE this formula/
-#   lmerTest change was made reflects the OLD (plain lme4::lmer(), no
-#   Satterthwaite) fit and will be silently reused as-is -- this script
-#   has no version-tagging on that cache to detect the mismatch. Delete
-#   both files before the next real run if they predate this change.
-# - "ALS-associated" = joint_tests() omnibus "group" term, BH-adjusted
-#   within each network, same definition as the template; used only to
-#   bold module labels here, not to filter them out.
-# - No renamed/aliased module labels (the template's figure2_wgcna_viz.R-
-#   matched "ALS module 1/2" naming) -- this is a first pass, so module
-#   labels are just their plain hdWGCNA color names.
-#
-# NO LONGER "interactive, cheap" -- this used to be true (plain
-# lme4::lmer(), no Satterthwaite), but now that fit_module() also raises
-# emm_options(lmerTest.limit = Inf) (see above), the LEFT network's
-# fresh per-module fits go through the same expensive real Satterthwaite
-# computation c2l_downstream_analysis.R needed a batch job for, on a
-# comparable spot count. See jobs/figure3_module_preservation_supp.sh
-# (new wrapper added alongside this change, same starting-point sizing
-# as jobs/c2l_downstream_analysis.sh/jobs/wgcna_consensus_analysis.sh,
-# not independently measured). Everything else here (gene overlap,
-# NetRep preservation read, the bipartite plot itself) is still cheap.
-
 suppressMessages({
   library(tidyverse)
   library(ggplot2)
@@ -126,15 +7,6 @@ suppressMessages({
   library(scales)
 })
 
-# emm_options(lmerTest.limit = Inf): same fix as c2l_downstream_
-# analysis.R/wgcna_consensus_analysis.R -- without this, emmeans falls
-# back to asymptotic (df2 = Inf) inference above 3000 observations per
-# model regardless of fitting with lmerTest::lmer(), which (per the
-# eta-squared-collapse reasoning documented in both of those scripts'
-# own headers) would make this script's own joint_tests() p-values --
-# the als_status BH-adjusted bolding call below -- unreliable the same
-# way, even though the raw per-contrast t-statistics driving node fill
-# aren't themselves computed from df2.
 emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
@@ -148,35 +20,16 @@ data_dir <- "results/wgcna_cross_modality/"
 
 alpha <- 0.05
 
-# NetRep preservation settings -- see header note above; reused verbatim
-# from the template rather than redesigned.
 preservation_rule <- "max"
 preservation_adjust <- "BH"
 preservation_file <- "results/wgcna_cross_modality/pvals_Microglia_into_spatial.csv"
 
-# Networks ------------------------------------------------------------------
-# left = scRNAseq sibling repo's microglial consensus modules, scored on
-# this project's own Visium spots (wgcna_scnrnaseq_module_scores.R's
-# output); right = this project's own native Visium consensus WGCNA
-# modules (wgcna_consensus.R's output). See header note above for why
-# node-fill LMMs are fit differently for the two sides despite using the
-# same formula.
-
+# Left = scRNAseq microglial modules scored on Visium spots; right = native Visium consensus modules
 networks <- list(
   microglia_sc_consensus = list(
     modules_file = "/projects/b1169/boles/als_cns_scrnaseq/results/wgcna_consensus/Microglia/modules.csv",
     scores_file = "results/wgcna_cross_modality/module_scores_ucell.csv",
-    existing_fits_file = NA, # real bug fix -- this was a bare empty argument
-    # (`existing_fits_file = ,`), which is a genuine syntax error in a
-    # list() call (R evaluates list() arguments, and an empty one raises
-    # "argument is empty"/"missing, with no default" -- unlike alist()'s
-    # deliberate missing-argument support). Found while editing this
-    # list for the lmerTest change below; not something this session
-    # introduced (the file had already changed on disk since this
-    # session last read it), restored to NA to match
-    # !is.na(net_info$existing_fits_file) immediately below, which
-    # already expects exactly this sentinel for "no existing fit, fit
-    # fresh."
+    existing_fits_file = NA,
     label = "Microglia (scRNAseq)\nscored on Visium"
   ),
   visium_consensus = list(
@@ -189,23 +42,10 @@ networks <- list(
 
 net_order <- names(networks)
 
-# Per-module disease LMMs ----------------------------------------------------
-# active_module ~ group * compartment + (1 | sample/code), restricted to
-# region %in% c("GM", "WM") -- wgcna_consensus_analysis.R's own formula,
-# reused rather than redesigned (see header note above). visium_consensus
-# reuses that script's already-fit, already-saved models instead of
-# refitting; microglia_sc_consensus has no equivalent saved fit anywhere,
-# so it's fit fresh here, cached to plots_dir so repeat runs of this
-# script don't refit it.
-
 lmm_file <- paste0(data_dir, "module_preservation_lmm.csv")
 joint_file <- paste0(data_dir, "module_preservation_joint_tests.csv")
 
 fit_module <- function(df){
-  # lmerTest::lmer(), not plain lme4::lmer(), + the added
-  # (1 | sample:compartment) term -- matches wgcna_consensus_analysis.R's
-  # own updated formula exactly (see header note above for the full
-  # reasoning chain back to c2l_downstream_analysis.R).
   lmerTest::lmer(active_module ~ group * compartment + (1 | sample/code) + (1 | sample:compartment), data = df)
 }
 
@@ -229,6 +69,7 @@ summarize_fit <- function(fit, net, module){
   list(joint = joint_row, lmm = lmm_row)
 }
 
+# Fit (or reuse) each network's per-module disease LMM, caching results to disk
 if (file.exists(lmm_file) & file.exists(joint_file)){
   lmm_df <- read.csv(lmm_file)
   joint_df <- read.csv(joint_file)
@@ -244,12 +85,10 @@ if (file.exists(lmm_file) & file.exists(joint_file)){
 
     if (!is.na(net_info$existing_fits_file) & file.exists(net_info$existing_fits_file)){
 
-      # Reuse wgcna_consensus_analysis.R's already-fit models rather than
-      # refitting an identical formula on the same data.
       fits <- readRDS(net_info$existing_fits_file)
 
       for (module in names(fits)){
-        if (is.null(fits[[module]])) next # that script's own tryCatch() skip
+        if (is.null(fits[[module]])) next
 
         res <- tryCatch(summarize_fit(fits[[module]], net, module),
                         error = function(e){
@@ -310,21 +149,13 @@ if (file.exists(lmm_file) & file.exists(joint_file)){
   write.csv(joint_df, file = joint_file, row.names = F)
 }
 
-# ALS-associated = joint_tests() omnibus "group" term, BH within network --
-# used only to bold module labels below, not to filter modules out.
-
+# Flag modules with a significant omnibus group effect, for bolding labels
 als_status <- joint_df %>%
   filter(term == "group") %>%
   group_by(network) %>%
   mutate(padj = p.adjust(p.value, method = "BH")) %>%
   group_by(network, module) %>%
   summarize(als = any(padj < alpha), .groups = "drop")
-
-# Gene overlap between module sets -------------------------------------------
-# One-sided Fisher test (more overlap than chance), universe = genes
-# present in both networks' own module tables (grey included in the
-# universe, dropped only when listing which modules get a node below) --
-# same mechanics as the template's overlap_test().
 
 read_modules <- function(net){
   read.csv(networks[[net]]$modules_file) %>%
@@ -344,6 +175,7 @@ mods_r <- filter(mods_r, gene_name %in% universe)
 ml <- setdiff(unique(mods_l$module), "grey")
 mr <- setdiff(unique(mods_r$module), "grey")
 
+# One-sided Fisher test for gene overlap between each pair of modules
 overlap_test <- function(module_l, module_r){
   a <- mods_l$gene_name[mods_l$module == module_l]
   b <- mods_r$gene_name[mods_r$module == module_r]
@@ -367,13 +199,7 @@ write.csv(overlap_df,
          file = paste0(data_dir, "module_preservation_overlap.csv"),
          row.names = F)
 
-# NetRep preservation calls -------------------------------------------------
-# Real preservation statistics from wgcna_module_preservation_with_scrna.R's
-# already-run NetRep comparison (see header note above) -- not a gap, this
-# session initially assumed wrongly. Module names in this file are the
-# reference's (left network's, "Microglia") own hdWGCNA colors, joining
-# directly onto edges$module_l.
-
+# Read NetRep preservation calls for the left network's modules
 pres_df <- read.csv(preservation_file) %>%
   dplyr::rename(module = X) %>%
   filter(!module %in% c("grey", "gold")) %>%
@@ -399,11 +225,6 @@ edges <- overlap_df %>%
          preservation = factor(preservation,
                                levels = c("Preserved", "Not preserved", "Not tested")))
 
-# Bipartite module map --------------------------------------------------------
-# Node order: left by mean ALS t (strongest on top); right by the
-# weighted-mean height of the left modules it overlaps, unconnected
-# modules last -- same layout logic as the template.
-
 sigmoid_path <- function(x0, y0, x1, y1, n = 50){
   s <- seq(0, 1, length.out = n)
   w <- 1 / (1 + exp(-12 * (s - 0.5)))
@@ -418,6 +239,7 @@ mean_t <- lmm_df %>%
 
 n_max <- max(length(ml), length(mr))
 
+# Order left nodes by mean disease-effect t, right nodes by overlap with the left
 nodes_l <- mean_t %>%
   filter(network == left, module %in% ml) %>%
   arrange(desc(mean_t)) %>%

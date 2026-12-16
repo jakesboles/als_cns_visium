@@ -11,8 +11,6 @@ runs <- c("mcx_whole", "sc_whole")
 
 alpha <- 0.05
 
-# Matches figure2_wgcna_supp.R's own established asterisk convention
-# elsewhere in this project's sibling-repo-derived WGCNA scripts.
 sig_label <- function(p_adj){
   case_when(p_adj < 0.001 ~ "***",
             p_adj < 0.01 ~ "**",
@@ -41,9 +39,7 @@ group_jt <- read.csv(paste0(results_dir, run, "/nmf_glmmtmb_joint_tests_combined
 #          file = paste0(results_dir, "lmer_joint_tests_annotated.csv"),
 #          row.names = F)
 
-# Cells ordered by their most significant term (smallest p_adj on top) --
-# same ordering convention als_cns_scrnaseq's figure2_wgcna_supp.R uses
-# for ranking modules by strength of signal.
+# order factors by their most significant term
 fact_order <- group_jt %>%
   group_by(factor) %>%
   summarise(min_p = min(p_adj), .groups = "drop") %>%
@@ -73,17 +69,10 @@ ggsave(p_group,
        height = 0.25 * length(fact_order) + 1.5,
        width = 0.6 * length(term_order) + 2.5)
 
-# Pathology-feature analysis (c2l_by_pathology.R) ----------------------------
-# Faceted by feature (ptdp/pga) rather than one shared panel -- term sets
-# differ meaningfully by feature (the pTDP model's shared-cell formula
-# has a tissue term and more interactions than pGA's single-term model),
-# and cell_scope (shared/mcx_unique/sc_unique/mcx_only, kept in the
-# annotated CSV for further slicing) already means not every cell has
-# every term even within one feature -- ggplot leaves those combinations
-# as blank tiles rather than erroring, which is expected here, not a bug.
+# Pathology-feature analysis
 
 pathology_jt <- read.csv(paste0(results_dir, run, "/nmf_glmmtmb_joint_tests_combined_by_pathology.csv")) %>%
-  dplyr::select(-matches("^neg_log10_p$")) %>% # recomputed fresh above/below -- see header note
+  dplyr::select(-matches("^neg_log10_p$")) %>%
   annotate_joint_tests(group_vars = c("feature", "term"))
 
 # write.csv(pathology_jt,

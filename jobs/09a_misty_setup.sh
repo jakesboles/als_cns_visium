@@ -9,22 +9,7 @@
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%j.log
 #SBATCH --verbose
 
-# One small job: the tissue-level decisions shared by every 09b array task
-# (PROGENy network, ligand/receptor lists, composition columns, section
-# list). The heaviest step is the ligand/receptor detection pass over each
-# tissue's spots, streamed from BPCells, plus reading 07c's C2L table.
-# Unmeasured -- check `seff <jobid>`.
-#
-# The only step in 09b that downloads from OmniPath. If compute nodes
-# can't reach the internet, run it on a login node, or run just
-# get_progeny()/import_intercell_network() there first to fill
-# OmnipathR's cache.
-#
-# Prints the number of sections at the end: --array in jobs/09b_misty_views.sh
-# and jobs/09c_misty_fit.sh must match it.
-#
-# Account/partition match jobs/09b_misty_views.sh (b1042/genomics, switched
-# there directly by the user).
+# Runs 09a_misty_setup.R; prints the section count used for --array in jobs/09b_misty_views.sh and jobs/09c_misty_fit.sh.
 
 module load R/4.4.0
 module load hdf5/1.14.1-2-gcc-12.3.0

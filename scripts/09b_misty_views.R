@@ -1,109 +1,4 @@
-# MISTy (mistyR), step 2 of 4: build ONE section's views (this SLURM
-# array task's row of 09a_misty_setup.R's sections.csv), save them, and
-# stop. No model is fit here. 09c_misty_fit.R assembles these
-# saved views into each model and fits it; 09d_misty_aggregate.R collects
-# the fits. Replaces the old single-file scripts/mistyr.R.
-#
-# Why views are built on the WHOLE section: a spot at a GM/WM border
-# really is neighbored by spots of the other compartment, and its
-# juxta/para views should say so. Restricting to one region happens later,
-# in 09c, by subsetting the TARGET rows only (mistyR::filter_views() after
-# assembly), so region-restricted fits still see the true neighborhood.
-#
-# Everything a model might need is saved per section as one RDS list of
-# spot x feature data.frames, all with identical row order (barcodes as
-# rownames):
-#   comp        C2L composition (prop_q05_<celltype>, 07c output)
-#   comp_juxta  sum of composition over direct (hex) neighbors
-#   comp_para   Gaussian-weighted composition over a wider neighborhood
-#   path        PROGENy pathway activity per spot (decoupleR run_mlm)
-#   path_juxta  / path_para   the same two neighborhood transforms
-#   lig_para    ligand expression, Gaussian-weighted over a wider field
-#   rec         receptor expression, same spot
-#   patho       pathology status per spot (ptdp, pga as 0/1, from 04's
-#               Halo-derived columns) -- same spot
-#   patho_juxta / patho_para   the same two neighborhood transforms of it
-#               (prefixes xj_ / xp_), i.e. inclusion load among direct
-#               neighbors and over the wider para neighborhood
-# plus, outside `views` (not a MISTy view): patho_dist, each spot's
-# distance to the nearest pathology-positive spot in its section, in
-# pixels and in spot spacings, for ring/gradient analyses around
-# inclusions; and patho_annotated, whether each feature was annotated in
-# this section at all.
-#
-# The pathology views are built now so they exist for later pathology
-# analyses (a planned 09e/09f); 09c's current models don't use them. They
-# are imaging-derived (Halo), not from the transcriptome, so unlike same-
-# spot pathway/ligand views they aren't circular with composition and
-# can be used same-spot. A feature with no annotation in a section (all
-# NA in 04, e.g. pga anywhere outside mcx, or sc ptdp while that
-# annotation is incomplete) is stored as all 0 with patho_annotated FALSE,
-# so downstream steps should check patho_annotated before reading 0 as
-# "no inclusions".
-# Column names are sanitized (non-alphanumerics -> "_") and every view
-# except comp/path/rec carries a short prefix -- see the note on
-# sanitize_names() below for why both matter inside mistyR.
-#
-# Neighborhood views use mistyR's own add_juxtaview() and add_paraview(),
-# exactly as its vignettes do (FunctionalAndStructuralPipeline,
-# MistyRStructuralAnalysisPipelineC2L): each base table (composition,
-# pathways, ligands) becomes its own create_initial_view(), the juxta/
-# paraview is added to it, and the resulting view's data is pulled back out
-# to be recombined in 09c with create_view()/add_views() -- the same
-# "build views on one table, combine onto another target" pattern the
-# FunctionalAndStructuralPipeline vignette uses for its PROGENy views.
-#   juxtaview: sum over Delaunay-triangulation neighbors closer than
-#              neighbor.thr (mistyR's definition)
-#   paraview:  exp(-d^2 / l^2)-weighted sum over every other spot in the
-#              section (family = "gaussian", untruncated, mistyR default
-#              approx = 1, zoi = 0)
-# Both run their per-spot loops through furrr, so the future plan below
-# uses this job's SLURM_CPUS_PER_TASK, as mistyR's own docs recommend.
-#
-# Distances are in full-resolution pixels (pxl_row/col_in_fullres, as the
-# vignettes use GetTissueCoordinates(scale = NULL)). Radii, per section:
-#   para l = ceiling(mean(dist_nn + sd(dist_nn))), the C2L vignette's own
-#            formula (dist_nn = each spot's nearest-neighbor distance,
-#            computed with distances::distances as the vignette does) --
-#            about one spot spacing (~100 um) on a Visium hex grid
-#   juxta neighbor.thr = JUXTA_MULT * median(dist_nn): the vignettes hard-
-#            code this for their own data (130 px) rather than derive it;
-#            1.5 spacings keeps the 6 Delaunay hex neighbors and drops the
-#            long Delaunay edges along tissue borders
-#   ligand para l = LIGAND_MULT * para l: a wider signalling field for
-#            secreted ligands (judgment call, kept from the old mistyr.R)
-#
-# Tissue-level choices -- the OmniPath ligand/receptor lists (filtered once
-# per tissue to genes detected in >= MIN_DETECT of its spots, so every
-# section of a tissue gets the same predictors), the PROGENy network, the
-# composition columns and their sanitized names -- are all made once by
-# 09a_misty_setup.R and read from data/09_misty/09a_setup/setup.rds, so no
-# array task recomputes them or touches the network.
-#
-# PROGENy: decoupleR::run_mlm() with .mor = "weight". The old script
-# passed .mor = NULL, which ignored the signed PROGENy weights.
-#
-# A SLURM array, one task per section (jobs/09b_misty_views.sh). This used
-# to be one job looping over every section, which held memory from section
-# to section and ran out of memory after ~23 sections on the first real
-# run. Each task now holds only its own section, and add_juxtaview()/
-# add_paraview() still parallelize over spots inside the task via furrr.
-# A task whose output .rds already exists with every view in
-# REQUIRED_VIEWS is skipped (OVERWRITE <- FALSE), so resubmitting the whole
-# array only rebuilds sections that are missing, failed, or saved before a
-# view was added (e.g. the pathology views). Set OVERWRITE <- TRUE after
-# changing any parameter below or in 09a, or the old views are kept.
-#
-# Per task, besides the section's .rds: a one-row bandwidth/size summary
-# (data/09_misty/09b_views/section_info/<tissue>_<code>.csv) and that
-# section's spot-level PROGENy scores
-# (results/09_misty/09b_views/progeny/<tissue>_<code>.csv) -- one file per
-# section, since array tasks can't safely append to one shared table;
-# bind them with bind_rows(map(list.files(...), read.csv)) when needed.
-#
-# NOTE: this session has no cluster/R access -- nothing here was executed.
-# Function signatures were checked against mistyR's and decoupleR's own
-# GitHub source; OmnipathR's output column names are checked at run time.
+# MISTy step 2 of 4: build and save one section's views (one array task per row of 09a_misty_setup.R's sections.csv). No model is fit here.
 
 suppressMessages({
   library(tidyverse)
@@ -128,28 +23,13 @@ dir.create(paste0(results_dir, "progeny/"), showWarnings = F, recursive = T)
 JUXTA_MULT <- 1.5   # juxtaview neighbor.thr, in median nearest-neighbor distances
 LIGAND_MULT <- 2    # ligand paraview l, as a multiple of the vignette's para l
 
-# Jitter for the coordinates given to add_juxtaview() only, as a fraction
-# of the section's median nearest-neighbor distance (1e-4 of ~200 px is
-# ~0.02 px). Visium spots sit on an exact lattice, and deldir (the
-# Delaunay triangulation inside add_juxtaview()) can fail on such
-# near-degenerate input with "Cannot find an enclosing triangle ...
-# Bailing out of trifnd" -- seen for mcx AN67-1. deldir's own help
-# suggests a larger `eps` for this, but add_juxtaview() doesn't pass
-# arguments through to deldir(), so the standard alternative is used: a
-# tiny, seeded jitter that breaks exact ties without changing any
-# neighbor set (hex neighbors sit at ~1 spacing, the second ring at
-# ~1.73, the threshold at 1.5). Paraviews and the radii use the exact
-# coordinates.
+# Jitter fraction for add_juxtaview()'s coordinates only, to avoid degenerate triangulation on the exact Visium lattice.
 JUXTA_JITTER_FRAC <- 1e-4
 
-# FALSE: skip a section whose .rds already exists AND already has every
-# view in REQUIRED_VIEWS (sections saved before the pathology views were
-# added are rebuilt automatically). TRUE: rebuild every section.
+# FALSE: skip a section whose .rds already has every view in REQUIRED_VIEWS. TRUE: rebuild every section.
 OVERWRITE <- FALSE
 
-# Pathology features from 04's metadata. Keep at least two: mistyR's
-# add_juxtaview() sums neighbor rows with expr[idx, ] + colSums(), which
-# drops to a vector (and errors) on a one-column table.
+# Pathology features read from 04's metadata.
 PATHO_FEATURES <- c("ptdp", "pga")
 
 REQUIRED_VIEWS <- c("comp", "comp_juxta", "comp_para", "path", "path_juxta", "path_para",
@@ -157,29 +37,13 @@ REQUIRED_VIEWS <- c("comp", "comp_juxta", "comp_para", "path", "path_juxta", "pa
 
 # Helpers ---------------------------------------------------------------------
 
-# Two mistyR internals make naming matter:
-# 1. Every model is fit as ranger(<target> ~ ., ...) (mistyR
-#    model-functions.R), so target names must be syntactic -- gene symbols
-#    like HLA-DRA and cell types like "Endothelial cell" are not, and
-#    performance.txt is also read back by whitespace (collect_results()).
-# 2. For every non-intra view, build_model() does
-#    mutate(view_data, !!target := target.vector) (mistyR model.R): a
-#    predictor column with the SAME name as the target is silently
-#    overwritten by the target itself, i.e. leaked. Prefixing every
-#    neighborhood view's columns guarantees no predictor shares a target's
-#    name.
-# Kept identical to the copy in 09a_misty_setup.R.
 sanitize_names <- function(x, prefix = "") {
   x <- str_replace_all(x, "[^A-Za-z0-9]", "_")
   x <- if_else(str_detect(x, "^[A-Za-z]"), x, paste0("X", x))
   make.unique(paste0(prefix, x), sep = "_")
 }
 
-# mistyR's own neighborhood views for one base table. add_juxtaview()/
-# add_paraview() name their views "juxtaview.<thr>"/"paraview.<l>"; they
-# are looked up by prefix rather than by rebuilding that name with
-# paste0() on a computed number. `prefix` goes on every column (mistyR's
-# own prefix argument) so no predictor can share a target's name.
+# Builds mistyR juxta/para neighborhood views for one base feature table.
 misty_neighbor_views <- function(df, geometry, juxta_geometry = geometry, juxta_thr = NULL,
                                  para_l = NULL, juxta_prefix = "", para_prefix = "") {
   v <- create_initial_view(df)
@@ -238,8 +102,7 @@ sec <- readRDS("data/04_spot_annotation/metadata.rds") %>%
   rownames_to_column("barcode") %>%
   filter(tissue == !!tissue, code == !!code)
 
-# Only the barcode column and the composition columns 09a chose; read
-# with readr so the other ~hundreds of 07c columns are never loaded.
+# Reads only the barcode column and 09a's chosen composition columns.
 c2l <- read_csv(res$c2l_file, col_select = c(1, all_of(res$comp_cols)),
                 show_col_types = F)
 colnames(c2l)[1] <- "barcode"
@@ -265,14 +128,11 @@ geometry <- sec %>%
   as.data.frame()
 rownames(geometry) <- barcodes
 
-# Radii, as in MistyRStructuralAnalysisPipelineC2L.Rmd
+# Nearest-neighbor distances, used for the view radii below
 geom_dist <- as.matrix(distances(geometry))
 dist_nn <- apply(geom_dist, 1, function(x) (sort(x)[2]))
 
-# Pathology status per spot. 04's columns may be logical, "TRUE"/"FALSE"
-# strings or NA depending on how a section was annotated; anything not
-# clearly TRUE becomes 0, and a feature that is all NA (or absent) in this
-# section is flagged as not annotated.
+# Pathology status per spot, coerced to 0/1; a feature with no annotation in this section is flagged as not annotated.
 to01 <- function(x) as.numeric(tolower(trimws(as.character(x))) %in% c("true", "t", "1"))
 patho_annotated <- setNames(map_lgl(PATHO_FEATURES, ~ .x %in% colnames(sec) && any(!is.na(sec[[.x]]))),
                             PATHO_FEATURES)
@@ -280,8 +140,7 @@ patho <- as.data.frame(map(setNames(PATHO_FEATURES, PATHO_FEATURES),
                            ~ if (.x %in% colnames(sec)) to01(sec[[.x]]) else rep(0, nrow(sec))))
 rownames(patho) <- barcodes
 
-# Distance from each spot to the nearest positive spot of each feature
-# (0 for positive spots; NA if the section has none), in px and spacings.
+# Distance from each spot to the nearest positive spot of each feature (0 for positive spots; NA if the section has none).
 patho_dist <- map_dfc(PATHO_FEATURES, function(f) {
   pos <- which(patho[[f]] == 1)
   d <- if (length(pos) > 0) apply(geom_dist[, pos, drop = F], 1, min) else rep(NA_real_, length(barcodes))
@@ -297,8 +156,7 @@ para_l <- ceiling(mean(dist_nn + sd(dist_nn)))
 juxta_r <- ceiling(JUXTA_MULT * median(dist_nn))
 ligand_l <- LIGAND_MULT * para_l
 
-# Jittered copy for add_juxtaview()'s triangulation only (see
-# JUXTA_JITTER_FRAC); seeded by section so reruns are identical.
+# Jittered copy of the geometry, for add_juxtaview()'s triangulation only; seeded by section so reruns are identical.
 set.seed(sum(utf8ToInt(code)))
 jit <- JUXTA_JITTER_FRAC * median(dist_nn)
 juxta_geometry <- geometry

@@ -1,106 +1,4 @@
-# Gene x NMF-factor correlation, downstream of 08_nmf.py/08_nmf_export_
-# location_factors.py: for each tissue's ArchetypalAnalysis factorization,
-# correlate every (detected) gene's expression against every factor's
-# per-spot convex weight (n_fact<K>_location_factors.csv, the CORRECTED
-# export from 08_nmf_export_location_factors.py -- not 08_nmf.py's own
-# mislabeled nUMI_factors CSV of the same name, see that script's own
-# CLAUDE.md section). Also builds a targeted contrast: given user-supplied
-# factor id(s) representing a "Microglia4-associated" niche vs. factor
-# id(s) representing a "general myeloid" niche (see FACTOR_CONTRASTS
-# below), find genes whose correlation with one differs most from the
-# other -- candidate genes distinguishing what's specific to the
-# Microglia4 niche from what's shared across myeloid niches generally.
-#
-# TWO EXPLICIT USER CALLS, confirmed via AskUserQuestion rather than
-# assumed:
-# 1. Correlation is PER-SPOT, pooled across all of a tissue's sections, not
-#    aggregated to one value per donor first. This matches how WGCNA kME/
-#    module-trait correlations are computed elsewhere in this project, but
-#    inherits the same pseudoreplication caveat that drove
-#    nmf_downstream_analysis.R's recent donor-level-aggregation rewrite --
-#    a real spot is not an independent observation from its neighbors or
-#    its donor's other spots. Knowingly accepted here per the user's own
-#    choice, not something this session can resolve by picking harder.
-# 2. No automatic cell-type-composition-based classification of which
-#    factors are "Microglia4-like" vs "myeloid-general" -- the user has
-#    already identified the specific factor id(s) for each concept (see
-#    FACTOR_CONTRASTS below) and this script takes those ids as a plain
-#    parameter, rather than guessing at the real cell_type4 label set
-#    (this session has no cluster access to see it) or building
-#    classification logic around labels that might not match reality.
-#
-# FACTOR_CONTRASTS below ships with CHANGE_ME placeholders -- fill in the
-# real factor id(s) (as they appear in n_fact<K>_location_factors.csv's
-# own column names -- confirmed directly against the real CSV to be
-# "fact_1".."fact_<K>", NOT the bare numeric strings an earlier revision
-# of this comment assumed from source-reading alone) before running. If a
-# tissue's entry is left as CHANGE_ME, this script still computes and
-# writes that tissue's full gene x factor correlation table, just skips
-# that one contrast for it (with a clear message why) -- each of the two
-# contrasts (vs. myeloid-general, vs. WM-general) is independently
-# skippable; leaving one tissue's one contrast as CHANGE_ME no longer
-# skips its sibling contrast too (see run_contrast() below).
-#
-# COMPOSITE SCORES, not single-factor correlations, drive the contrast:
-# if more than one factor id is given for either group, this script sums
-# those factors' per-spot convex weights into one composite score before
-# correlating genes against it (rowSums(), not an average of already-
-# computed per-factor correlations) -- a spot's total "mass" assigned
-# across that specific set of factors is a more directly meaningful
-# quantity to correlate against than averaging separately-derived r
-# values. With exactly one factor id per group this reduces to a plain
-# single-factor correlation.
-#
-# delta_r (r_microglia4 - r_myeloid_general) is a RANKING HEURISTIC, not a
-# formally tested contrast -- the two composite scores are built from the
-# same underlying convex-weight vector (it sums to 1 per spot across ALL
-# factors, not just the ones in either group), so they are not
-# independent, and a naive two-independent-correlations significance test
-# (Fisher z) would be the wrong test here. A correct test would need to
-# account for that dependence (e.g. Steiger's / Hotelling-Williams test
-# for two correlated correlations sharing the same N) -- not implemented.
-# Each component correlation (r_microglia4, r_myeloid_general) DOES have
-# its own valid, independently-computed p-value; only their DIFFERENCE is
-# left as descriptive/ranking only.
-#
-# No external sparse-correlation package (e.g. qlcMatrix::corSparse(),
-# which would be a new, unverified-in-this-session dependency) -- Pearson
-# correlation between a sparse gene x spot matrix and a small dense
-# factor/composite matrix is computed directly via the standard sum-of-
-# products identity (cov(x,y) = mean(x*y) - mean(x)*mean(y)), which never
-# needs to center the sparse matrix (centering would destroy its
-# sparsity) and needs nothing beyond base Matrix-package operations this
-# session can verify by hand. See sparse_cor() below. Correlation
-# p-values use the standard Pearson/Student-t formula directly (the same
-# one WGCNA::corPvalueStudent() implements) rather than calling that
-# function, to avoid depending on hdWGCNA's own transitive WGCNA
-# dependency being loadable as a bare library(WGCNA) call.
-#
-# Gene filter: a gene must be detected (count > 0) in at least
-# min_pct_detected (5%) of that tissue's spots to be tested at all --
-# matches mistyr.R's own precedent exactly, computed on the already-
-# column-subsetted (tissue-only) BPCells matrix lazily (BPCells matrices
-# support rowSums()/comparison operators without materializing to dense,
-# per wgcna_consensus.R's own established "coerce to dgCMatrix only right
-# before the step that needs it" pattern) before the coercion to a real
-# dgCMatrix for the correlation step itself.
-#
-# Spot/metadata alignment: after subsetting the BPCells matrix's columns
-# to one tissue's barcodes, this script does NOT assume the subset
-# preserves the barcode vector's input order -- it reads back the
-# subsetted matrix's own colnames() and reorders the joined metadata/
-# loadings table to match via match(), rather than trusting an unstated
-# ordering guarantee (the same kind of invariant c2l_downstream_analysis.R
-# was once silently relying on via cbind() before being fixed to an
-# explicit join).
-#
-# NOTE: this session has no cluster/R access -- every line below is a
-# careful read/reasoning-based draft (file paths and column shapes
-# confirmed against 08_nmf.py's/08_nmf_export_location_factors.py's/
-# nmf_downstream_analysis.R's own already-documented save calls), not
-# something executed. The sparse_cor()/cor_pvalue() math is standard and
-# verified by hand, but has not been run against real data in this
-# session.
+# Correlates gene expression against NMF factor loadings per tissue, and builds Microglia4-vs-general-niche gene contrasts.
 
 suppressMessages({
   library(tidyverse)
@@ -117,12 +15,7 @@ TISSUE_CONFIG <- list(
   sc  = list(n_fact = 18)
 )
 
-# EDIT BEFORE RUNNING: factor id(s) (strings, matching
-# n_fact<K>_location_factors.csv's own column names, "fact_1".."fact_<K>")
-# representing the Microglia4-associated niche vs. the general-myeloid and
-# general-WM niches, per tissue. Leaving any one field as c("CHANGE_ME")
-# skips only the contrast that field feeds into, not its sibling
-# contrast -- the gene x factor correlation table is always produced.
+# Factor id(s) per tissue for the Microglia4, general-myeloid, and general-WM niches.
 FACTOR_CONTRASTS <- list(
   mcx = list(
     microglia4_factors      = c("fact_1"),
@@ -138,10 +31,7 @@ FACTOR_CONTRASTS <- list(
 
 min_pct_detected <- 0.05
 
-# X: genes (rows) x spots (columns), sparse -- BPCells' native orientation,
-# never transposed. Y: spots (rows) x score-columns (factors or
-# composites), dense. Returns a genes x score-columns Pearson correlation
-# matrix. See header for the identity this relies on.
+# Pearson correlation between a sparse genes x spots matrix and a dense spots x score-columns matrix.
 sparse_cor <- function(X, Y) {
   n <- ncol(X)
   mean_x <- Matrix::rowMeans(X)
@@ -155,29 +45,13 @@ sparse_cor <- function(X, Y) {
   cor_mat
 }
 
-# Standard Pearson/Student-t significance test, applied elementwise to a
-# matrix of r values all computed on the same n.
+# Pearson/Student-t p-value, applied elementwise to a matrix of r values computed on the same n.
 cor_pvalue <- function(r, n) {
   t_stat <- r * sqrt((n - 2) / (1 - r^2))
   2 * pt(-abs(t_stat), df = n - 2)
 }
 
-# Builds a microglia4-vs-<gen_label> composite-score contrast and writes its
-# two output files. Pulled out into its own function (rather than two
-# near-identical inline blocks, which is how this started) specifically so
-# a CHANGE_ME placeholder or a bad factor id in ONE contrast only skips
-# THAT contrast (a plain early return out of this function) -- never its
-# sibling contrast and never the rest of the tissue's loop iteration, the
-# way a top-level next/stop() previously did (both blocks used next on a
-# CHANGE_ME hit, so the first block's skip silently skipped the second
-# one too; both used a bare stop() on a bad id, which would have halted
-# the entire script, losing the OTHER tissue's results as collateral
-# damage). gen_label drives this contrast's own column names
-# (r_<gen_label>, p_<gen_label>, p_adj_<gen_label>) and composite-score
-# column name (<gen_label>_score); out_suffix drives its output filenames
-# -- kept separate since the established file names ("...vs_myeloid...",
-# "...vs_wm...") are shorter than the column-naming labels
-# ("myeloid_general", "wm_general").
+# Builds a microglia4-vs-<gen_label> composite-score contrast and writes its two output files.
 run_contrast <- function(tissue, results_dir, n_fact, factor_ids, full,
                           expr_mat, n_spots, mg4_ids, gen_ids, gen_label,
                           gen_name, out_suffix) {
@@ -198,9 +72,7 @@ run_contrast <- function(tissue, results_dir, n_fact, factor_ids, full,
     return(invisible())
   }
 
-  # Sanity check against this combo's own cell-type-composition table, if
-  # it can be found at the path 08_nmf.py documents for it -- purely a log
-  # message, never blocks the correlation itself either way.
+  # Sanity check against this combo's own cell-type-composition table, if available.
   tryCatch({
     ctf <- read.csv(paste0(results_dir, "n_fact", n_fact, "_cell_type_fractions.csv"),
                     row.names = 1, check.names = FALSE)
@@ -294,8 +166,7 @@ for (tissue in names(TISSUE_CONFIG)) {
   norm_data <- open_matrix_dir("data/05_integration/bpcells_data")
   expr_sub <- norm_data[, full$barcode]
 
-  # Don't trust column-subset order -- reorder the metadata/loadings table
-  # to match whatever order the subset actually came back in.
+  # Reorder metadata/loadings to match the subsetted matrix's column order
   full <- full[match(colnames(expr_sub), full$barcode), ]
   stopifnot(identical(colnames(expr_sub), full$barcode))
 

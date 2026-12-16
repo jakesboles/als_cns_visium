@@ -9,13 +9,7 @@
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%j.log
 #SBATCH --verbose
 
-# Reads every 09c fit (collect_results() per tissue x model x region, plus
-# separate Control and ALS collections for the group contrast). The
-# per-section importances of the lr model (receptors x ligands x
-# sections) are the largest object -- memory sized for that, unmeasured.
-#
-# Submit after the whole 09c array finishes:
-#   sbatch --dependency=afterok:<09c array jobid> jobs/09d_misty_aggregate.sh
+# Submit after the whole 09c array finishes: sbatch --dependency=afterok:<09c array jobid> jobs/09d_misty_aggregate.sh
 
 module load R/4.4.0
 module load hdf5/1.14.1-2-gcc-12.3.0

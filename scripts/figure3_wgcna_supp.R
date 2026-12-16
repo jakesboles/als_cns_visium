@@ -30,9 +30,7 @@ obj <- CreateSeuratObject(counts = dummy_mat)
 obj@misc[[wgcna_name]] <- wgcna_experiment
 obj <- SetActiveWGCNA(obj, wgcna_name)
 
-# PlotDendrogram() draws with base graphics (WGCNA::plotDendroAndColors),
-# not a ggplot object, so it has to be captured inside a pdf()/dev.off()
-# device block rather than passed through save_figure().
+# capture base-graphics dendrogram plot
 pdf(file = paste0(plots_dir, "wgcna_dendrogram.pdf"),
     height = 4, width = 4, bg = "white")
 PlotDendrogram(obj, main = "Consensus WGCNA dendrogram")
@@ -56,14 +54,7 @@ save_figure(p,
            filename = paste0(plots_dir, "wgcna_soft_powers.pdf"),
            height = 3, width = 5)
 
-# LMM significance heatmap ---------------------------------------------
-# NOT USED
-# wgcna_consensus_analysis.R saved the fitted lmer() models
-# (lmer_stats.rds) but never saved module identity alongside them --
-# cols[i]/color[i] there were derived from module_scores_ucell.csv's
-# own column order and never persisted. Re-deriving that same order
-# here from the same CSV (identical logic, same source file) recovers
-# which list element is which module without refitting anything.
+# LMM significance heatmap (not used)
 
 scores <- read.csv(paste0("results/wgcna_consensus/module_scores_ucell.csv"))
 cols <- colnames(scores)[str_detect(colnames(scores), "UCell_kNN")]
@@ -110,8 +101,7 @@ plot_df <- sig_df %>%
                              levels = c("group", "compartment", "group:compartment"),
                              labels = c("Group", "Compartment", "Group x Compartment")))
 
-# Order modules by strongest signal, most significant at top -- this is
-# the part meant to visually justify focusing on blue/turquoise.
+# order modules by strongest signal
 module_order <- plot_df %>%
   group_by(module) %>%
   summarise(min_p = min(p.value)) %>%
