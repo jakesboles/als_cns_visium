@@ -98,6 +98,26 @@ TISSUES <- c("mcx", "sc")
 
 JUXTA_MULT <- 1.5   # juxtaview neighbor.thr, in median nearest-neighbor distances
 LIGAND_MULT <- 2    # ligand paraview l, as a multiple of the vignette's para l
+
+# Jitter for the coordinates given to add_juxtaview() only, as a fraction
+# of the section's median nearest-neighbor distance (1e-4 of ~200 px is
+# ~0.02 px). Visium spots sit on an exact lattice, and deldir (the
+# Delaunay triangulation inside add_juxtaview()) can fail on such
+# near-degenerate input with "Cannot find an enclosing triangle ...
+# Bailing out of trifnd" -- seen for mcx AN67-1. deldir's own help
+# suggests a larger `eps` for this, but add_juxtaview() doesn't pass
+# arguments through to deldir(), so the standard alternative is used: a
+# tiny, seeded jitter that breaks exact ties without changing any
+# neighbor set (hex neighbors sit at ~1 spacing, the second ring at
+# ~1.73, the threshold at 1.5). Paraviews and the radii use the exact
+# coordinates.
+JUXTA_JITTER_FRAC <- 1e-4
+
+# Rebuild only these sections (e.g. c("AN67-1")); every other section's
+# already-saved .rds is reused to rebuild sections.csv and the PROGENy
+# table. NULL rebuilds everything. Use it after fixing a section that
+# failed, so the rest don't have to be recomputed.
+ONLY_CODES <- NULL
 MIN_DETECT <- 0.05  # ligand/receptor kept if detected in >= this fraction of a tissue's spots
 PROGENY_TOP <- 500  # PROGENy footprint genes per pathway
 
@@ -125,12 +145,12 @@ sanitize_names <- function(x, prefix = "") {
 # are looked up by prefix rather than by rebuilding that name with
 # paste0() on a computed number. `prefix` goes on every column (mistyR's
 # own prefix argument) so no predictor can share a target's name.
-misty_neighbor_views <- function(df, geometry, juxta_thr = NULL, para_l = NULL,
-                                 juxta_prefix = "", para_prefix = "") {
+misty_neighbor_views <- function(df, geometry, juxta_geometry = geometry, juxta_thr = NULL,
+                                 para_l = NULL, juxta_prefix = "", para_prefix = "") {
   v <- create_initial_view(df)
   out <- list()
   if (!is.null(juxta_thr)) {
-    v <- v %>% add_juxtaview(geometry, neighbor.thr = juxta_thr, prefix = juxta_prefix, verbose = F)
+    v <- v %>% add_juxtaview(juxta_geometry, neighbor.thr = juxta_thr, prefix = juxta_prefix, verbose = F)
     key <- names(v)[str_starts(names(v), "juxtaview\\.")]
     out$juxta <- as.data.frame(v[[key]]$data)
     rownames(out$juxta) <- rownames(df)
@@ -142,6 +162,20 @@ misty_neighbor_views <- function(df, geometry, juxta_thr = NULL, para_l = NULL,
     rownames(out$para) <- rownames(df)
   }
   out
+}
+
+# One row of sections.csv from a saved section object (09a's own output)
+section_row <- function(obj, file) {
+  tibble(
+    tissue = obj$tissue, code = obj$code,
+    sample = obj$sample, group = obj$group,
+    n_spots = length(obj$barcodes),
+    n_GM = sum(obj$region == "GM"), n_WM = sum(obj$region == "WM"),
+    median_nn_px = obj$params$median_nn_px, juxta_thr_px = obj$params$juxta_thr_px,
+    para_l_px = obj$params$para_l_px, ligand_l_px = obj$params$ligand_l_px,
+    n_pathways = ncol(obj$views$path),
+    file = file
+  )
 }
 
 n_workers <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", unset = "1"))
@@ -250,6 +284,21 @@ for (tissue in TISSUES) {
   for (code in unique(full$code)) {
 
     message(paste0("  ", code))
+    section_file <- paste0(tissue_dir, code, ".rds")
+
+    if (!is.null(ONLY_CODES) && !(code %in% ONLY_CODES)) {
+      if (file.exists(section_file)) {
+        obj <- readRDS(section_file)
+        sections[[paste0(tissue, "_", code)]] <- section_row(obj, section_file)
+        path_all[[code]] <- obj$views$path %>%
+          rownames_to_column("barcode") %>%
+          mutate(code = code)
+        message("    reused saved views (not in ONLY_CODES)")
+      } else {
+        message("    not in ONLY_CODES and no saved views -- left out of sections.csv")
+      }
+      next
+    }
 
     tryCatch({
 
@@ -269,6 +318,14 @@ for (tissue in TISSUES) {
       para_l <- ceiling(mean(dist_nn + sd(dist_nn)))
       juxta_r <- ceiling(JUXTA_MULT * median(dist_nn))
       ligand_l <- LIGAND_MULT * para_l
+
+      # Jittered copy for add_juxtaview()'s triangulation only (see
+      # JUXTA_JITTER_FRAC); seeded by section so reruns are identical.
+      set.seed(sum(utf8ToInt(code)))
+      jit <- JUXTA_JITTER_FRAC * median(dist_nn)
+      juxta_geometry <- geometry
+      juxta_geometry$x <- juxta_geometry$x + runif(nrow(geometry), -jit, jit)
+      juxta_geometry$y <- juxta_geometry$y + runif(nrow(geometry), -jit, jit)
 
       # Composition
       comp <- sec %>%
@@ -295,10 +352,10 @@ for (tissue in TISSUES) {
       rec <- as.data.frame(t(expr[receptors, , drop = F]))
       colnames(rec) <- sanitize_names(receptors)
 
-      comp_nb <- misty_neighbor_views(comp, geometry, juxta_thr = juxta_r, para_l = para_l,
-                                      juxta_prefix = "cj_", para_prefix = "cp_")
-      path_nb <- misty_neighbor_views(path, geometry, juxta_thr = juxta_r, para_l = para_l,
-                                      juxta_prefix = "pj_", para_prefix = "pp_")
+      comp_nb <- misty_neighbor_views(comp, geometry, juxta_geometry, juxta_thr = juxta_r,
+                                      para_l = para_l, juxta_prefix = "cj_", para_prefix = "cp_")
+      path_nb <- misty_neighbor_views(path, geometry, juxta_geometry, juxta_thr = juxta_r,
+                                      para_l = para_l, juxta_prefix = "pj_", para_prefix = "pp_")
       lig_nb <- misty_neighbor_views(lig, geometry, para_l = ligand_l, para_prefix = "lp_")
 
       views <- list(
@@ -323,24 +380,15 @@ for (tissue in TISSUES) {
         views = views,
         params = list(median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
                       para_l_px = para_l, ligand_l_px = ligand_l,
-                      label_type = label_type)
+                      juxta_jitter_px = jit, label_type = label_type)
       )
-      saveRDS(section_obj, file = paste0(tissue_dir, code, ".rds"))
+      saveRDS(section_obj, file = section_file)
 
       path_all[[code]] <- path %>%
         rownames_to_column("barcode") %>%
         mutate(code = code)
 
-      sections[[paste0(tissue, "_", code)]] <- tibble(
-        tissue = tissue, code = code,
-        sample = unique(sec$sample), group = unique(sec$group),
-        n_spots = nrow(sec),
-        n_GM = sum(sec$region == "GM"), n_WM = sum(sec$region == "WM"),
-        median_nn_px = median(dist_nn), juxta_thr_px = juxta_r,
-        para_l_px = para_l, ligand_l_px = ligand_l,
-        n_pathways = ncol(path),
-        file = paste0(tissue_dir, code, ".rds")
-      )
+      sections[[paste0(tissue, "_", code)]] <- section_row(section_obj, section_file)
 
     }, error = function(e) {
       message(paste0("    Skipping ", code, " -- view building failed: ", conditionMessage(e)))
