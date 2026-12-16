@@ -394,9 +394,3 @@ for (tissue in names(TISSUE_CONFIG)) {
 }
 
 message("Done")
-
-gene_factor_corr %>% 
-  pivot_wider(names_from = "factor",
-              values_from = "r") %>% 
-  arrange(desc(fact_5)) %>% 
-  head(30)
