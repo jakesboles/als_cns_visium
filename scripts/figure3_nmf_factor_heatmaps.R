@@ -7,7 +7,7 @@ setwd("/projects/b1169/boles/als_cns_visium")
 
 in_dir0 <- "results/08_nmf/microglia_subtypes/"
 
-plots_dir <- "figures/figure3/"
+plots_dir <- "figures/supp7/"
 
 source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 
@@ -15,7 +15,9 @@ runs <- c("mcx_whole", "sc_whole")
 ks <- c(15, 18)
 titles <- c("MCX", "SC")
 
-p_list <- list()
+# Factor loadings vs cell type predictions --------------------------------
+
+factor_orders <- list()
 
 for (i in seq_along(runs)){
   
@@ -58,6 +60,8 @@ for (i in seq_along(runs)){
   row_order2 <- order(apply(df2, 1, which.max))
   df_final <- df2[row_order2, ]
   
+  factor_orders[[i]] <- colnames(df_final)
+  
   p <- ComplexHeatmap::pheatmap(df_final, 
                                           cluster_cols = F, 
                                           cluster_rows = F,
@@ -91,3 +95,88 @@ for (i in seq_along(runs)){
   dev.off()
   
 }
+
+# Factor expression in group x compartment --------------------------------
+
+for (i in seq_along(runs)) {
+  
+  in_dir <- paste0(in_dir0, runs[i], "/")
+  
+  meta <- read.csv(paste0(in_dir, "base_spot_metadata.csv"), row.names = 1) %>%
+    rownames_to_column("barcode")
+  
+  # check.names = FALSE: 08_nmf.py leaves factor columns as bare numeric-
+  # looking strings (e.g. "1".."15") after stripping its own
+  # "mean_nUMI_factors" prefix -- without this, read.csv() would silently
+  # reprefix them to "X1".."X15".
+  loadings <- read.csv(paste0(in_dir, "n_fact", ks[i], "_location_factors.csv"),
+                       row.names = 1, check.names = FALSE) %>%
+    rownames_to_column("barcode")
+  
+  factor_ids <- setdiff(colnames(loadings), "barcode")
+  
+  full <- inner_join(meta, loadings, by = "barcode")
+  
+  full <- full %>%
+    mutate(group = factor(group, levels = c("Control", "sALS", "C9orf72"),
+                          labels = c("Control", "sALS", "C9orf72-ALS")),
+           region = factor(region, levels = sort(unique(region))))
+  
+  if (runs[i] == "mcx_whole") {
+    colnames(full) <- str_replace_all(colnames(full), "fact_", "mA")
+  }
+
+  if (runs[i] == "sc_whole") {
+    colnames(full) <- str_replace_all(colnames(full), "fact_", "sA")
+  }
+  
+  full %>% 
+    pivot_longer(matches("[ms]A[0-9]+"),
+                 names_to = "factor",
+                 values_to = "loading") %>%
+    group_by(region, group, factor) %>% 
+    summarize(loading = mean(loading)) %>% 
+    ungroup() %>%
+    mutate(factor = factor(factor,
+                           levels = factor_orders[[i]])) %>%
+    # group_by(celltype) %>%
+    # mutate(prop_q05 = scale(prop_q05)[,1]) %>%
+    ggplot(aes(y = group,
+               x = factor)) + 
+    facet_wrap(. ~ region, 
+               ncol = 1,
+               strip.position = "right") + 
+    geom_tile(aes(fill = loading),
+              color = "gray60") + 
+    scale_y_discrete(expand = c(0, 0),
+                     limits = rev) +
+    scale_x_discrete(expand = c(0, 0)) +
+    # scale_fill_gradient2() +
+    scale_fill_paletteer_c("grDevices::Heat", direction=-1) + 
+    # labs(fill = "Z-scored\nproportion\n(q05)") +
+    labs(fill = "Mean location\nfactor") +
+    ggtitle(paste0(titles[i], " NMF factors by group x compartment")) +
+    theme_minimal() + 
+    theme_als_project(title_size = 7) + 
+    rotate_x_text(90) +
+    theme(axis.title.x = element_blank(),
+          axis.title.y = element_blank(),
+          axis.ticks = element_blank(),
+          panel.spacing = unit(0, "cm"),
+          strip.text = element_text(margin = margin(t = 1, b = 1, r = 2, l = 2)),
+          legend.box.spacing = unit(0.01, "cm"),
+          legend.spacing.y = unit(0.01, "cm"),
+          legend.position = "bottom",
+          legend.text = element_text(angle = 90, vjust = 0.5, hjust = 1),
+          plot.margin = margin(0, 0, 0, 0),
+          plot.title = element_text(margin = margin(b = 1, "cm")),
+          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5))
+  
+  save_figure(last_plot(),
+              filename = paste0(plots_dir, "nmf_factor_heatmap_by_region_", runs[i], ".pdf"),
+      height = 1.6, width = 2)
+  
+}
+
+colnames(full) %>% 
+  str_detect("[ms]A[0-9]+")
