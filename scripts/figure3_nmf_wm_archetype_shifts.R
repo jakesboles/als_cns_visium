@@ -18,16 +18,56 @@ source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 runs <- c("mcx_whole", "sc_whole")
 ks <- c(15, 18)
 
-ridge_theme <- theme(axis.title.y = element_blank(),
-                     # axis.text.y = element_blank(),
-                     legend.title = element_blank(),
-                     axis.ticks.x = element_line(color = "black"),
-                     axis.text.x = element_text(color = "black"),
-                     axis.title.x = element_text(color = "black"),
-                     legend.text = element_text(color = "black"),
-                     legend.position = "none",
-                     plot.title = element_text(margin = margin(b = 1, "cm")),
-                     axis.ticks.y = element_blank())
+ridge_plot <- function(data,
+                       title,
+                       axis_label) {
+  p <- ggplot(data = data,
+              aes(x = cont,
+                  y = group)) +
+    geom_density_ridges(aes(height = after_stat(ndensity),
+                            fill = group),
+                        # stat = "binline",
+                        # draw_baseline = F,
+                        alpha = 0.7,
+                        linewidth = 0.25) + 
+    geom_point(data = pb,
+               aes(x = cont,
+                   y = group,
+                   color = group),
+               shape = 16,
+               size = 1,
+               alpha = 0.6,
+               show.legend = F,
+               position = position_nudge(y = 0.25)) +
+    # facet_wrap(. ~ region,
+    # ncol = 1) +
+    ggtitle(title) +
+    labs(x = axis_label) +
+    scale_y_discrete(expand = c(0, 0),
+                     limits = rev) +
+    scale_x_continuous(breaks = c(0, 0.5, 1)) +
+    scale_fill_manual(values = c("#D6D2CF", "#79D073", "#E373FF")) + 
+    scale_color_manual(values = c("#514E4C", "#065500", "#660080")) + 
+    guides(fill = guide_legend(override.aes = list(color = NA))) +
+    # theme_ridges() +
+    theme_linedraw() +
+    theme_als_project(title_size = 7) + 
+    theme(axis.title.y = element_blank(),
+                         # axis.text.y = element_blank(),
+                         legend.title = element_blank(),
+                         axis.ticks.x = element_line(color = "black"),
+                         axis.text.x = element_text(color = "black"),
+                         axis.title.x = element_text(color = "black"),
+                         legend.text = element_text(color = "black"),
+                         legend.position = "none",
+                         plot.title = element_text(margin = margin(b = 1, "cm")),
+                         axis.ticks.y = element_blank())
+  
+  return(p)
+}
+
+fits <- list()
+emms <- list()
 
 i <- 1
 
@@ -53,44 +93,8 @@ full <- full %>%
                         labels = c("Control", "sALS", "C9orf72-ALS")),
          region = factor(region, levels = sort(unique(region))))
 
-full %>% 
-  pivot_longer(contains("fact"),
-               names_to = "factor",
-               values_to = "loading") %>% 
-  group_by(region, group, factor) %>% 
-  summarize(loading = mean(loading)) %>% 
-  ungroup() %>%
-  # group_by(celltype) %>%
-  # mutate(prop_q05 = scale(prop_q05)[,1]) %>%
-  ggplot(aes(y = group,
-             x = factor)) + 
-  facet_wrap(. ~ region, 
-             ncol = 1,
-             strip.position = "right") + 
-  geom_tile(aes(fill = loading),
-            color = "gray60") + 
-  scale_y_discrete(expand = c(0, 0),
-                   limits = rev) +
-  scale_x_discrete(expand = c(0, 0)) +
-  # scale_fill_gradient2() +
-  scale_fill_paletteer_c("grDevices::ag_Sunset", direction=-1) + 
-  # labs(fill = "Z-scored\nproportion\n(q05)") +
-  labs(fill = "Median\nq05") +
-  ggtitle("Predicted per-spot MG subtype abundance") +
-  theme_minimal() + 
-  theme_als_project(title_size = 7) + 
-  rotate_x_text(45) +
-  theme(axis.title.x = element_blank(),
-        axis.title.y = element_blank(),
-        axis.ticks = element_blank(),
-        panel.spacing = unit(0, "cm"),
-        strip.text = element_text(margin = margin(t = 1, b = 1, r = 2, l = 2)),
-        legend.box.spacing = unit(0.01, "cm"),
-        legend.spacing.y = unit(0.01, "cm"),
-        plot.margin = margin(0, 0, 0, 0),
-        plot.title = element_text(margin = margin(b = 1, "cm")),
-        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5))
 
+# WM niche composed of factors 1, 5, and 12
 df <- full %>% 
   filter(region == "WM") %>%
   mutate(across(starts_with("fact"),
@@ -105,51 +109,58 @@ pb <- df %>%
   # pull(cont) %>% 
   # range()
 
-p_mcx <- df %>% 
-  ggplot(aes(x = cont,
-             y = group)) +
-  geom_density_ridges(aes(height = after_stat(ndensity),
-                          fill = group),
-                      # stat = "binline",
-                      # draw_baseline = F,
-                      alpha = 0.7,
-                      linewidth = 0.25) + 
-  geom_point(data = pb,
-             aes(x = cont,
-                 y = group,
-                color = group),
-             shape = 16,
-             size = 1,
-             alpha = 0.6,
-             show.legend = F,
-             position = position_nudge(y = 0.25)) +
-  # facet_wrap(. ~ region,
-  # ncol = 1) +
-  ggtitle("LGALS1+ MG niche in MCX WM") +
-  labs(x = "mA1 / (mA1 + mA5 + mA12)") +
-  scale_y_discrete(expand = c(0, 0),
-                   limits = rev) +
-  scale_x_continuous(breaks = c(0, 0.5, 1)) +
-  scale_fill_manual(values = c("#D6D2CF", "#79D073", "#E373FF")) + 
-  scale_color_manual(values = c("#514E4C", "#065500", "#660080")) + 
-  guides(fill = guide_legend(override.aes = list(color = NA))) +
-  # theme_ridges() +
-  theme_linedraw() +
-  theme_als_project(title_size = 7) + 
-  ridge_theme
+p_mcx_wm <- df %>% 
+  ridge_plot(title = "LGALS1+ MG vs oligodendrocytes\nin SC WM",
+             axis_label = "mA1 / (mA1 + mA5 + mA12)") + 
+  theme(plot.title = element_blank())
 
 stats_agg <- pb %>%
   transmute(sample, group,
             w = .data[["cont"]],
             y = qlogis(pmin(pmax(w, 1e-4), 1 - 1e-4)))
 
-fit <- lm(y ~ group, data = stats_agg) 
+fits[[1]] <- lm(y ~ group, data = stats_agg) 
 spec <- pairwise ~ group
 
-joint_tests(fit)
+# joint_tests(fits[[1]])
 
-rg <- update(ref_grid(fit), tran = "logit")
-emmeans(rg, spec, type = "response")
+emms[[1]] <- update(ref_grid(fits[[1]]), tran = "logit")
+# emmeans(rg, spec, type = "response")
+
+# Immune niche composed of factors 8, 1, 9, and 13
+df <- full %>% 
+  # filter(region == "WM") %>%
+  mutate(across(starts_with("fact"),
+                .fns = \(x) if_else(x == 0, 1e-4, x))) %>%
+  mutate(cont = fact_1 / (fact_1 + fact_8))
+
+
+pb <- df %>% 
+  group_by(group,sample,region) %>% 
+  summarize(cont = mean(cont))
+# mutate(cont = fact_1 / (fact_1 + fact_8 + fact_9)) %>%
+# pull(cont) %>% 
+# range()
+
+p_mcx_immune <- df %>% 
+  ridge_plot(title = "LGALS1+ MG predominance\nin MCX MG niches",
+             axis_label = "mA1 / (mA1 + mA8)") + 
+  facet_wrap(. ~ region,
+             ncol = 1,
+             strip.position = "right")
+
+stats_agg <- pb %>%
+  transmute(sample, group, region,
+            w = .data[["cont"]],
+            y = qlogis(pmin(pmax(w, 1e-4), 1 - 1e-4)))
+
+fits[[2]] <- lm(y ~ group * region, data = stats_agg) 
+spec <- pairwise ~ group | region
+
+# joint_tests(fit)
+
+emms[[2]] <- update(ref_grid(fits[[2]]), tran = "logit")
+# emmeans(rg, spec, type = "response")
 
 # SC ridge plot -----------------------------------------------------------
 
@@ -177,108 +188,115 @@ full <- full %>%
                         labels = c("Control", "sALS", "C9orf72-ALS")),
          region = factor(region, levels = sort(unique(region))))
 
-full %>% 
-  pivot_longer(contains("fact"),
-               names_to = "factor",
-               values_to = "loading") %>% 
-  group_by(region, group, factor) %>% 
-  summarize(loading = mean(loading)) %>% 
-  ungroup() %>%
-  # group_by(celltype) %>%
-  # mutate(prop_q05 = scale(prop_q05)[,1]) %>%
-  ggplot(aes(y = group,
-             x = factor)) + 
-  facet_wrap(. ~ region, 
-             ncol = 1,
-             strip.position = "right") + 
-  geom_tile(aes(fill = loading),
-            color = "gray60") + 
-  scale_y_discrete(expand = c(0, 0),
-                   limits = rev) +
-  scale_x_discrete(expand = c(0, 0)) +
-  # scale_fill_gradient2() +
-  scale_fill_paletteer_c("grDevices::ag_Sunset", direction=-1) + 
-  # labs(fill = "Z-scored\nproportion\n(q05)") +
-  labs(fill = "Median\nq05") +
-  ggtitle("Predicted per-spot MG subtype abundance") +
-  theme_minimal() + 
-  theme_als_project(title_size = 7) + 
-  rotate_x_text(45) +
-  theme(axis.title.x = element_blank(),
-        axis.title.y = element_blank(),
-        axis.ticks = element_blank(),
-        panel.spacing = unit(0, "cm"),
-        strip.text = element_text(margin = margin(t = 1, b = 1, r = 2, l = 2)),
-        legend.box.spacing = unit(0.01, "cm"),
-        legend.spacing.y = unit(0.01, "cm"),
-        plot.margin = margin(0, 0, 0, 0),
-        plot.title = element_text(margin = margin(b = 1, "cm")),
-        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5))
-
+# WM niche composed of factors 4, 15, 17
 df <- full %>% 
   filter(region == "WM") %>%
   mutate(across(starts_with("fact"),
                 .fns = \(x) if_else(x == 0, 1e-4, x))) %>%
-  mutate(cont = fact_15 / (fact_17 + fact_15 + fact_4))
+  mutate(cont = fact_15 / (fact_4 + fact_15 + fact_17))
 
 
 pb <- df %>% 
-  group_by(group,sample) %>% 
+  group_by(group,sample,region) %>% 
   summarize(cont = mean(cont))
-# mutate(cont = fact_1 / (fact_1 + fact_8 + fact_9)) %>%
-# pull(cont) %>% 
-# range()
-p_sc <- df %>% 
-  ggplot(aes(x = cont,
-             y = group)) +
-  geom_density_ridges(aes(height = after_stat(ndensity),
-                          fill = group),
-                      # stat = "binline",
-                      # draw_baseline = F,
-                      alpha = 0.7,
-                      linewidth = 0.25) + 
-  geom_point(data = pb,
-             aes(x = cont,
-                 y = group,
-                 color = group),
-             shape = 16,
-             size = 1,
-             alpha = 0.6,
-             show.legend = F,
-             position = position_nudge(y = 0.25)) +
-  # facet_wrap(. ~ region,
-  # ncol = 1) + 
-  ggtitle("LGALS1+ MG niche in SC WM") +
-  labs(x = "sA15 / (sA4 + sA15 + sA17)") +
-  scale_y_discrete(expand = c(0, 0),
-                   limits = rev) +
-  scale_x_continuous(breaks = c(0, 0.5, 1)) +
-  scale_fill_manual(values = c("#D6D2CF", "#79D073", "#E373FF")) + 
-  scale_color_manual(values = c("#514E4C", "#065500", "#660080")) + 
-  guides(fill = guide_legend(override.aes = list(color = NA))) +
-  # theme_ridges() +
-  theme_linedraw() +
-  theme_als_project(title_size = 7) + 
-  ridge_theme
+
+p_sc_wm <- df %>% 
+  ridge_plot(title = "LGALS1+ MG vs oligodendrocytes in SC WM",
+             axis_label = "sA15 / (sA4 + sA15 + sA17)") + 
+  theme(plot.title = element_blank())
 
 stats_agg <- pb %>%
   transmute(sample, group,
             w = .data[["cont"]],
             y = qlogis(pmin(pmax(w, 1e-4), 1 - 1e-4)))
 
-fit <- lm(y ~ group, data = stats_agg) 
+fits[[3]] <- lm(y ~ group, data = stats_agg) 
 spec <- pairwise ~ group
 
-joint_tests(fit)
+# joint_tests(fit)
 
-rg <- update(ref_grid(fit), tran = "logit")
-emmeans(rg, spec, type = "response")
+emms[[3]] <- update(ref_grid(fits[[3]]), tran = "logit")
+# emmeans(rg, spec, type = "response")
+
+# Immune niche composed of factors 3, 5, 15
+df <- full %>% 
+  # filter(region == "WM") %>%
+  mutate(across(starts_with("fact"),
+                .fns = \(x) if_else(x == 0, 1e-4, x))) %>%
+  mutate(cont = fact_15 / (fact_15 + fact_3 + fact_5))
+
+
+pb <- df %>% 
+  group_by(group,sample,region) %>% 
+  summarize(cont = mean(cont))
+
+p_sc_immune <- df %>% 
+  ridge_plot(title = "LGALS1+ MG predominance\nin SC MG niches",
+             axis_label = "sA15 / (sA15 + sA3 + sA5)") + 
+  facet_wrap(. ~ region,
+             ncol = 1,
+             strip.position = "right")
+
+stats_agg <- pb %>%
+  transmute(sample, group, region,
+            w = .data[["cont"]],
+            y = qlogis(pmin(pmax(w, 1e-4), 1 - 1e-4)))
+
+fits[[4]] <- lm(y ~ group * region, data = stats_agg) 
+spec <- pairwise ~ group | region
+
+# joint_tests(fit)
+
+emms[[4]] <- update(ref_grid(fits[[4]]), tran = "logit")
+# emmeans(rg, spec, type = "response")
 
 # Assemble full plot ------------------------------------------------------
 
-p <- p_mcx + p_sc + 
-  plot_layout(ncol = 1)
+p <- p_mcx_wm + p_sc_wm + 
+  plot_layout(ncol = 1) & 
+  plot_annotation(title = "LGALS1+ MG vs oligodendrocytes",
+                  theme = theme(plot.title = element_text(size = 7, hjust = 0.5)))
 
 save_figure(p,
-            filename = paste0(plots_dir, "nmf_ridges.pdf"),
-            height = 2.4, width = 2)
+            filename = paste0(plots_dir, "nmf_ridges_wm.pdf"),
+            height = 2, width = 1.75)
+
+p <- p_mcx_immune + p_sc_immune + 
+  plot_layout(ncol = 2) & 
+  theme(plot.title = element_blank()) & 
+  plot_annotation(title = "LGALS1+ MG predominance in MG niches",
+                  theme = theme(plot.title = element_text(size = 7, hjust = 0.5)))
+
+save_figure(p, 
+             filename = paste0(plots_dir, "nmf_ridges_immune.pdf"),
+             height = 2, width = 3.5)
+
+# Stats -------------------------------------------------------------------
+
+names(emms) <- names(fits) <- c("mcx_wm", "mcx_immune", "sc_wm", "sc_immune")
+
+results <- list()
+
+for (i in seq_along(emms)){
+  
+  if (str_detect(names(emms)[i], "immune")) {
+    spec <- pairwise ~ group | region
+  }
+  
+  if (str_detect(names(emms)[i], "wm")) { 
+    spec <- pairwise ~ group
+    }
+  results[[i]] <- emmeans(emms[[i]], spec, type = "response",
+                          adjust = "none")
+  
+  results[[i]] <- as.data.frame(results[[i]]$contrasts,
+                                destroy.annotations = T)
+  
+  results[[i]]$name <- names(emms)[i]
+}
+
+wm_stats <- rbind(results[[1]], results[[3]]) %>% 
+  mutate(padj = p.adjust(p.value))
+
+immune_stats <- rbind(results[[2]], results[[4]]) %>% 
+  mutate(padj = p.adjust(p.value))
