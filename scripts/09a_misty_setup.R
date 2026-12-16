@@ -18,9 +18,9 @@
 # so array tasks never hit OmniPath at all.
 #
 # Outputs:
-#   data/09a_misty_setup/setup.rds     shared resources for 09b tasks
-#   data/09a_misty_setup/sections.csv  task_id -> tissue/code/sample/group/file
-#   results/09a_misty_setup/           per-tissue gene lists with detection
+#   data/09_misty/09a_setup/setup.rds     shared resources for 09b tasks
+#   data/09_misty/09a_setup/sections.csv  task_id -> tissue/code/sample/group/file
+#   results/09_misty/09a_setup/           per-tissue gene lists with detection
 #     fractions, known LR pairs among kept genes (<tissue>_lr_pairs.csv),
 #     cell-type name map, and a copy of sections.csv
 #
@@ -38,9 +38,9 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-data_dir <- "data/09a_misty_setup/"
-results_dir <- "results/09a_misty_setup/"
-views_dir <- "data/09b_misty_views/"  # where 09b_misty_views.R saves each section
+data_dir <- "data/09_misty/09a_setup/"
+results_dir <- "results/09_misty/09a_setup/"
+views_dir <- "data/09_misty/09b_views/"  # where 09b_misty_views.R saves each section
 dir.create(data_dir, showWarnings = F, recursive = T)
 dir.create(results_dir, showWarnings = F, recursive = T)
 

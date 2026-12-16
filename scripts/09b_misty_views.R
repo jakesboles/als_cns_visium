@@ -57,7 +57,7 @@
 # per tissue to genes detected in >= MIN_DETECT of its spots, so every
 # section of a tissue gets the same predictors), the PROGENy network, the
 # composition columns and their sanitized names -- are all made once by
-# 09a_misty_setup.R and read from data/09a_misty_setup/setup.rds, so no
+# 09a_misty_setup.R and read from data/09_misty/09a_setup/setup.rds, so no
 # array task recomputes them or touches the network.
 #
 # PROGENy: decoupleR::run_mlm() with .mor = "weight". The old script
@@ -74,9 +74,9 @@
 # in 09a, or the old views are kept.
 #
 # Per task, besides the section's .rds: a one-row bandwidth/size summary
-# (data/09b_misty_views/section_info/<tissue>_<code>.csv) and that
+# (data/09_misty/09b_views/section_info/<tissue>_<code>.csv) and that
 # section's spot-level PROGENy scores
-# (results/09b_misty_views/progeny/<tissue>_<code>.csv) -- one file per
+# (results/09_misty/09b_views/progeny/<tissue>_<code>.csv) -- one file per
 # section, since array tasks can't safely append to one shared table;
 # bind them with bind_rows(map(list.files(...), read.csv)) when needed.
 #
@@ -96,9 +96,9 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-setup_dir <- "data/09a_misty_setup/"
-data_dir <- "data/09b_misty_views/"
-results_dir <- "results/09b_misty_views/"
+setup_dir <- "data/09_misty/09a_setup/"
+data_dir <- "data/09_misty/09b_views/"
+results_dir <- "results/09_misty/09b_views/"
 dir.create(paste0(data_dir, "section_info/"), showWarnings = F, recursive = T)
 dir.create(paste0(results_dir, "progeny/"), showWarnings = F, recursive = T)
 

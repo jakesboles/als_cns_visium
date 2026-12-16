@@ -52,8 +52,8 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-fit_dir <- "data/09c_misty_fit/"
-results_dir <- "results/09d_misty_aggregate/"
+fit_dir <- "data/09_misty/09c_fit/"
+results_dir <- "results/09_misty/09d_aggregate/"
 plot_dir <- paste0(results_dir, "plots/")
 dir.create(plot_dir, showWarnings = F, recursive = T)
 

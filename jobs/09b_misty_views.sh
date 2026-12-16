@@ -11,7 +11,7 @@
 #SBATCH --output /gpfs/projects/b1169/boles/als_cns_visium/logs/%x_%A_%a.log
 #SBATCH --verbose
 
-# One task per section = one row of data/09a_misty_setup/sections.csv.
+# One task per section = one row of data/09_misty/09a_setup/sections.csv.
 # 1-47 assumes 24 mcx + 23 sc CNS sections; 09a prints the real count --
 # change --array to match. A task past the table's end, or whose views are
 # already saved (OVERWRITE <- FALSE in the script), exits cleanly, so

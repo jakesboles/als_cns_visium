@@ -44,12 +44,12 @@
 # R^2). Zero-variance predictor columns are dropped too. Dropped targets
 # are recorded in the target-stats table, so absence is visible later.
 #
-# Outputs, per fit: data/09c_misty_fit/<tissue>/<model>/<region>/<code>/
+# Outputs, per fit: data/09_misty/09c_fit/<tissue>/<model>/<region>/<code>/
 # (run_misty()'s raw performance/coefficients/importances files, wiped
 # first so a rerun never mixes old and new targets). Per section:
-# data/09c_misty_fit/manifest/<tissue>_<code>.csv (one row per
+# data/09_misty/09c_fit/manifest/<tissue>_<code>.csv (one row per
 # model x region: status, spot counts, predictors per view, runtime) and
-# data/09c_misty_fit/target_stats/<tissue>_<code>.csv (per target: mean,
+# data/09_misty/09c_fit/target_stats/<tissue>_<code>.csv (per target: mean,
 # variance, fraction nonzero, kept or dropped).
 #
 # Parallelism: run_misty() maps over targets with furrr, so the future
@@ -69,8 +69,8 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-setup_dir <- "data/09a_misty_setup/"  # sections.csv (task_id -> section) lives here
-data_dir <- "data/09c_misty_fit/"
+setup_dir <- "data/09_misty/09a_setup/"  # sections.csv (task_id -> section) lives here
+data_dir <- "data/09_misty/09c_fit/"
 dir.create(paste0(data_dir, "manifest/"), showWarnings = F, recursive = T)
 dir.create(paste0(data_dir, "target_stats/"), showWarnings = F, recursive = T)
 
