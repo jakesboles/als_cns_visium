@@ -1,13 +1,13 @@
-# MISTy (mistyR), step 1 of 3: build ONE section's views (this SLURM
-# array task's row of 09a0_misty_setup.R's sections.csv), save them, and
-# stop. No model is fit here. 09b_misty_fit.R assembles these
-# saved views into each model and fits it; 09c_misty_aggregate.R collects
+# MISTy (mistyR), step 2 of 4: build ONE section's views (this SLURM
+# array task's row of 09a_misty_setup.R's sections.csv), save them, and
+# stop. No model is fit here. 09c_misty_fit.R assembles these
+# saved views into each model and fits it; 09d_misty_aggregate.R collects
 # the fits. Replaces the old single-file scripts/mistyr.R.
 #
 # Why views are built on the WHOLE section: a spot at a GM/WM border
 # really is neighbored by spots of the other compartment, and its
 # juxta/para views should say so. Restricting to one region happens later,
-# in 09b, by subsetting the TARGET rows only (mistyR::filter_views() after
+# in 09c, by subsetting the TARGET rows only (mistyR::filter_views() after
 # assembly), so region-restricted fits still see the true neighborhood.
 #
 # Everything a model might need is saved per section as one RDS list of
@@ -29,7 +29,7 @@
 # MistyRStructuralAnalysisPipelineC2L): each base table (composition,
 # pathways, ligands) becomes its own create_initial_view(), the juxta/
 # paraview is added to it, and the resulting view's data is pulled back out
-# to be recombined in 09b with create_view()/add_views() -- the same
+# to be recombined in 09c with create_view()/add_views() -- the same
 # "build views on one table, combine onto another target" pattern the
 # FunctionalAndStructuralPipeline vignette uses for its PROGENy views.
 #   juxtaview: sum over Delaunay-triangulation neighbors closer than
@@ -57,13 +57,13 @@
 # per tissue to genes detected in >= MIN_DETECT of its spots, so every
 # section of a tissue gets the same predictors), the PROGENy network, the
 # composition columns and their sanitized names -- are all made once by
-# 09a0_misty_setup.R and read from data/09a0_misty_setup/setup.rds, so no
+# 09a_misty_setup.R and read from data/09a_misty_setup/setup.rds, so no
 # array task recomputes them or touches the network.
 #
 # PROGENy: decoupleR::run_mlm() with .mor = "weight". The old script
 # passed .mor = NULL, which ignored the signed PROGENy weights.
 #
-# A SLURM array, one task per section (jobs/09a_misty_views.sh). This used
+# A SLURM array, one task per section (jobs/09b_misty_views.sh). This used
 # to be one job looping over every section, which held memory from section
 # to section and ran out of memory after ~23 sections on the first real
 # run. Each task now holds only its own section, and add_juxtaview()/
@@ -71,12 +71,12 @@
 # A task whose output .rds already exists is skipped (OVERWRITE <- FALSE),
 # so resubmitting the whole array only rebuilds sections that are missing
 # or failed. Set OVERWRITE <- TRUE after changing any parameter below or
-# in 09a0, or the old views are kept.
+# in 09a, or the old views are kept.
 #
 # Per task, besides the section's .rds: a one-row bandwidth/size summary
-# (data/09a_misty_views/section_info/<tissue>_<code>.csv) and that
+# (data/09b_misty_views/section_info/<tissue>_<code>.csv) and that
 # section's spot-level PROGENy scores
-# (results/09a_misty_views/progeny/<tissue>_<code>.csv) -- one file per
+# (results/09b_misty_views/progeny/<tissue>_<code>.csv) -- one file per
 # section, since array tasks can't safely append to one shared table;
 # bind them with bind_rows(map(list.files(...), read.csv)) when needed.
 #
@@ -96,9 +96,9 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-setup_dir <- "data/09a0_misty_setup/"
-data_dir <- "data/09a_misty_views/"
-results_dir <- "results/09a_misty_views/"
+setup_dir <- "data/09a_misty_setup/"
+data_dir <- "data/09b_misty_views/"
+results_dir <- "results/09b_misty_views/"
 dir.create(paste0(data_dir, "section_info/"), showWarnings = F, recursive = T)
 dir.create(paste0(results_dir, "progeny/"), showWarnings = F, recursive = T)
 
@@ -137,7 +137,7 @@ OVERWRITE <- FALSE
 #    overwritten by the target itself, i.e. leaked. Prefixing every
 #    neighborhood view's columns guarantees no predictor shares a target's
 #    name.
-# Kept identical to the copy in 09a0_misty_setup.R.
+# Kept identical to the copy in 09a_misty_setup.R.
 sanitize_names <- function(x, prefix = "") {
   x <- str_replace_all(x, "[^A-Za-z0-9]", "_")
   x <- if_else(str_detect(x, "^[A-Za-z]"), x, paste0("X", x))
@@ -202,7 +202,7 @@ sec <- readRDS("data/04_spot_annotation/metadata.rds") %>%
   rownames_to_column("barcode") %>%
   filter(tissue == !!tissue, code == !!code)
 
-# Only the barcode column and the composition columns 09a0 chose; read
+# Only the barcode column and the composition columns 09a chose; read
 # with readr so the other ~hundreds of 07c columns are never loaded.
 c2l <- read_csv(res$c2l_file, col_select = c(1, all_of(res$comp_cols)),
                 show_col_types = F)
@@ -217,8 +217,8 @@ rm(c2l)
 gc()
 
 if (nrow(sec) != section$n_spots) {
-  stop("matched ", nrow(sec), " spots but 09a0 counted ", section$n_spots,
-       " -- inputs changed since 09a0 ran; rerun 09a0_misty_setup.R first")
+  stop("matched ", nrow(sec), " spots but 09a counted ", section$n_spots,
+       " -- inputs changed since 09a ran; rerun 09a_misty_setup.R first")
 }
 
 barcodes <- sec$barcode

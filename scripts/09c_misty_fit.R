@@ -1,6 +1,6 @@
-# MISTy (mistyR), step 2 of 3: fit every model for ONE section (SLURM
-# array task = one row of 09a0_misty_setup.R's sections.csv), in each of three target
-# domains, from the views 09a_misty_views.R already saved.
+# MISTy (mistyR), step 3 of 4: fit every model for ONE section (SLURM
+# array task = one row of 09a_misty_setup.R's sections.csv), in each of three target
+# domains, from the views 09b_misty_views.R already saved.
 #
 # Models (MODELS table below -- add a row to add a model):
 #   struct       target: composition | views: neighbor composition
@@ -9,7 +9,7 @@
 #   struct_path  struct + neighbor pathway activity (juxta + para)
 #   struct_lig   struct + ligand expression over a wide field (para)
 #                The two nested models exist only for a delta R^2 against
-#                struct, computed in 09c: what pathway activity or ligand
+#                struct, computed in 09d: what pathway activity or ligand
 #                signaling around a spot explains of its composition beyond
 #                what its neighbors' composition already does.
 #   func         target: PROGENy pathway activity | views: same-spot
@@ -34,7 +34,7 @@
 # the mistyR vignette does, so ligand gain is beyond same-spot receptors.
 #
 # Target domains (REGIONS): "all" = GM + WM spots, "GM", "WM". Views are
-# whole-section (09a); only target ROWS are subset (mistyR::filter_views()),
+# whole-section (09b); only target ROWS are subset (mistyR::filter_views()),
 # so a WM spot's neighborhood still includes the GM next to it. Meninges/
 # Nerve bundle spots are never targets but do count as neighbors.
 #
@@ -44,12 +44,12 @@
 # R^2). Zero-variance predictor columns are dropped too. Dropped targets
 # are recorded in the target-stats table, so absence is visible later.
 #
-# Outputs, per fit: data/09b_misty_fit/<tissue>/<model>/<region>/<code>/
+# Outputs, per fit: data/09c_misty_fit/<tissue>/<model>/<region>/<code>/
 # (run_misty()'s raw performance/coefficients/importances files, wiped
 # first so a rerun never mixes old and new targets). Per section:
-# data/09b_misty_fit/manifest/<tissue>_<code>.csv (one row per
+# data/09c_misty_fit/manifest/<tissue>_<code>.csv (one row per
 # model x region: status, spot counts, predictors per view, runtime) and
-# data/09b_misty_fit/target_stats/<tissue>_<code>.csv (per target: mean,
+# data/09c_misty_fit/target_stats/<tissue>_<code>.csv (per target: mean,
 # variance, fraction nonzero, kept or dropped).
 #
 # Parallelism: run_misty() maps over targets with furrr, so the future
@@ -69,8 +69,8 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-setup_dir <- "data/09a0_misty_setup/"  # sections.csv (task_id -> section) lives here
-data_dir <- "data/09b_misty_fit/"
+setup_dir <- "data/09a_misty_setup/"  # sections.csv (task_id -> section) lives here
+data_dir <- "data/09c_misty_fit/"
 dir.create(paste0(data_dir, "manifest/"), showWarnings = F, recursive = T)
 dir.create(paste0(data_dir, "target_stats/"), showWarnings = F, recursive = T)
 
@@ -81,10 +81,10 @@ MIN_TARGET_SPOTS <- 100     # skip a section x region with fewer target spots
 MIN_TARGET_NONZERO <- 0.05  # drop targets nonzero in fewer than this fraction of target spots
 SEED <- 42
 NUM_TREES <- 100            # ranger default in mistyR
-FOCAL_CELL <- "Microglia4"  # only for manifest counts (sanitized name, see 09a cell_type_names.csv)
+FOCAL_CELL <- "Microglia4"  # only for manifest counts (sanitized name, see 09b cell_type_names.csv)
 FOCAL_HIGH <- 0.10          # composition proportion counted as "focal-high"
 
-# view: name of the saved 09a view; abbrev: the label mistyR uses in its
+# view: name of the saved 09b view; abbrev: the label mistyR uses in its
 # output (contributions/importances "view" column). The first row of each
 # model is the intraview (its columns are the targets).
 MODELS <- tribble(
@@ -122,9 +122,9 @@ message(paste0("Task ", task_id, ": ", section$tissue, " ", section$code,
                " (", section$group, ", donor ", section$sample, ")"))
 
 if (!file.exists(section$file)) {
-  # 09a's task for this section failed or hasn't run; exit non-zero so it
+  # 09b's task for this section failed or hasn't run; exit non-zero so it
   # shows as FAILED in sacct rather than silently producing nothing.
-  message(paste0("No saved views at ", section$file, " -- rerun 09a for task ", task_id))
+  message(paste0("No saved views at ", section$file, " -- rerun 09b for task ", task_id))
   quit(save = "no", status = 1)
 }
 sec <- readRDS(section$file)

@@ -1,10 +1,10 @@
-# MISTy (mistyR), step 0 of 09a: everything that has to be decided ONCE
-# for a whole tissue, before 09a_misty_views.R builds each section's views
+# MISTy (mistyR), step 1 of 4: everything that has to be decided ONCE
+# for a whole tissue, before 09b_misty_views.R builds each section's views
 # as its own SLURM array task. No views are built here.
 #
-# Why this is split out: 09a used to loop over every section in one job,
+# Why this is split out: the views step used to loop over every section in one job,
 # which held memory across sections and ran out of memory after ~23 of
-# them. Per-section work now runs as an array (09a_misty_views.R, one task
+# them. Per-section work now runs as an array (09b_misty_views.R, one task
 # per section). Anything that must be identical across all of a tissue's
 # sections -- so fits stay comparable across donors -- is decided here and
 # saved, so array tasks never recompute (or disagree on) it:
@@ -12,21 +12,21 @@
 #   - the OmniPath ligand/receptor lists, filtered once per tissue to genes
 #     detected (> 0) in >= MIN_DETECT of that tissue's spots
 #   - the composition columns (07c prop_q05_*) and their sanitized names
-#   - the section list: one row per section = one 09a array task, and the
-#     same table 09b uses for its own array
-# It also does the only network access in 09a (both OmniPath downloads),
+#   - the section list: one row per section = one 09b array task, and the
+#     same table 09c uses for its own array
+# It also does the only network access in 09b (both OmniPath downloads),
 # so array tasks never hit OmniPath at all.
 #
 # Outputs:
-#   data/09a0_misty_setup/setup.rds     shared resources for 09a tasks
-#   data/09a0_misty_setup/sections.csv  task_id -> tissue/code/sample/group/file
-#   results/09a0_misty_setup/           per-tissue gene lists with detection
+#   data/09a_misty_setup/setup.rds     shared resources for 09b tasks
+#   data/09a_misty_setup/sections.csv  task_id -> tissue/code/sample/group/file
+#   results/09a_misty_setup/           per-tissue gene lists with detection
 #     fractions, known LR pairs among kept genes (<tissue>_lr_pairs.csv),
 #     cell-type name map, and a copy of sections.csv
 #
 # NOTE: this session has no cluster/R access -- nothing here was executed;
 # syntax-checked with parse() only. Same code as the tissue-level part of
-# the previous single-job 09a, moved here unchanged apart from saving.
+# the previous single-job 09b, moved here unchanged apart from saving.
 
 suppressMessages({
   library(tidyverse)
@@ -38,9 +38,9 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-data_dir <- "data/09a0_misty_setup/"
-results_dir <- "results/09a0_misty_setup/"
-views_dir <- "data/09a_misty_views/"  # where 09a_misty_views.R saves each section
+data_dir <- "data/09a_misty_setup/"
+results_dir <- "results/09a_misty_setup/"
+views_dir <- "data/09b_misty_views/"  # where 09b_misty_views.R saves each section
 dir.create(data_dir, showWarnings = F, recursive = T)
 dir.create(results_dir, showWarnings = F, recursive = T)
 
@@ -53,8 +53,8 @@ PROGENY_TOP <- 500  # PROGENy footprint genes per pathway
 
 # Helpers ---------------------------------------------------------------------
 
-# Same function 09a_misty_views.R uses (kept identical in both scripts; the
-# names it produces are saved here and reused there). See 09a's header for
+# Same function 09b_misty_views.R uses (kept identical in both scripts; the
+# names it produces are saved here and reused there). See 09b's header for
 # why sanitized names matter inside mistyR.
 sanitize_names <- function(x, prefix = "") {
   x <- str_replace_all(x, "[^A-Za-z0-9]", "_")
@@ -175,7 +175,7 @@ setup <- list(
 )
 saveRDS(setup, file = paste0(data_dir, "setup.rds"))
 
-# Section list -- one row per 09a (and 09b) array task.
+# Section list -- one row per 09b (and 09c) array task.
 sections <- bind_rows(sections) %>%
   arrange(tissue, code) %>%
   mutate(task_id = row_number(), .before = 1)
@@ -183,5 +183,5 @@ write.csv(sections, file = paste0(data_dir, "sections.csv"), row.names = F)
 write.csv(sections, file = paste0(results_dir, "sections.csv"), row.names = F)
 
 message(paste0(nrow(sections), " sections -- set --array=1-", nrow(sections),
-               " in jobs/09a_misty_views.sh and jobs/09b_misty_fit.sh"))
+               " in jobs/09b_misty_views.sh and jobs/09c_misty_fit.sh"))
 message("Done")
