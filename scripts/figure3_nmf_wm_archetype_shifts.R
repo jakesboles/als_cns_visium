@@ -261,7 +261,7 @@ p <- p_mcx_immune + p_sc_immune +
 
 save_figure(p, 
              filename = paste0(plots_dir, "nmf_ridges_immune.pdf"),
-             height = 2, width = 3.5)
+             height = 2, width = 2.75)
 
 # Stats -------------------------------------------------------------------
 
