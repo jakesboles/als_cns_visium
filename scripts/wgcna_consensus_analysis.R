@@ -1,61 +1,3 @@
-# Downstream analysis of wgcna_consensus.R's output: (1) a mixed model per
-# module testing how UCell module expression differs by group (Control/
-# sALS/C9orf72) within each of the 4 anatomical compartments, and (2) gene
-# set overrepresentation analysis (ORA) on each module's gene membership.
-# Reads directly from results/wgcna_consensus/ (module_scores_ucell.csv,
-# modules.csv) and writes back into the same results_dir/data_dir, matching
-# deseq2_by_compartment_viz1.R/deseq2_by_compartment_gsea.R's convention of
-# a downstream analysis script sharing its parent step's output folder
-# rather than getting its own.
-#
-# Adapted from a pasted draft of als_cns_scrnaseq's per-cell-type WGCNA
-# analysis script. Design notes:
-# - That draft's `tissue` (2 levels: Motor cortex/Cervical spinal cord) is
-#   replaced with `compartment` (4 levels: mcx_GM, mcx_WM, sc_GM, sc_WM) --
-#   this project's wgcna_consensus.R runs one consensus network jointly
-#   across all 4 anatomical compartments (not per cell type, and not per
-#   tissue alone), so "tissue/compartment-specific" here means testing the
-#   group effect within each of those 4 compartments, the same way the
-#   draft tested it within each of its 2 tissues. compartment isn't saved
-#   directly in module_scores_ucell.csv (only its two components, tissue
-#   and region, are), so it's rebuilt here the same way wgcna_consensus.R
-#   built it in the first place.
-# - The draft's `id` (donor) was derived by splitting `orig.ident` on "_".
-#   This project already carries a real `sample` (donor id) column, and
-#   `code` (Visium section id) plays the role orig.ident played there (the
-#   finer-grained replicate nested under donor) -- so
-#   (1 | id/orig.ident) becomes (1 | sample/code). NOTE: wgcna_consensus.R's
-#   own `scores <- obj@meta.data %>% dplyr::select(...)` does not currently
-#   include `sample` -- added there (see that script's diff) since this
-#   script can't nest by donor without it. wgcna_consensus.R needs to be
-#   rerun for module_scores_ucell.csv to actually carry that column before
-#   this script will run.
-# - Trimmed the library list to what's actually used -- the draft loaded
-#   Seurat/scCustomize/UCell, but this script never touches a Seurat
-#   object or calls a UCell function directly, only reads the CSVs
-#   wgcna_consensus.R already produced from them.
-# - Added write.csv() of both the joint (omnibus) test per module and the
-#   full pairwise-comparison/compact-letter-display table -- the draft
-#   only ever saved the summary plot, not the numbers behind it, but "for
-#   interpretation later" (per the user) means the actual stats need to be
-#   on disk too, not just a PNG.
-# - Wrapped each module's model fit (task 1) and each module's enrichment
-#   test (task 2) in tryCatch(), matching the per-iteration defensive
-#   pattern already established in this project's deseq2_by_compartment.R/
-#   deseq2_by_pathology.R -- one module failing to converge or enrich
-#   shouldn't kill the whole run.
-# - Renamed the ORA output files from "_gsea" to "_ora": this project
-#   already has a genuinely rank-based GSEA script
-#   (deseq2_by_compartment_gsea.R, using clusterProfiler::GSEA() on
-#   continuous log2FC), and this task is overrepresentation analysis on a
-#   discrete module gene list (clusterProfiler::enricher()) -- a
-#   meaningfully different test, so it gets a different name rather than
-#   reusing "_gsea" for both.
-# - The msigdbr/t2g (MSigDB term-to-gene) setup block is unchanged from
-#   both the draft and deseq2_by_compartment_gsea.R -- kept identical
-#   rather than factored into a shared file, matching this project's
-#   convention of self-contained scripts with no shared helper modules.
-
 suppressMessages({
   library(tidyverse)
   library(lme4)
@@ -66,30 +8,12 @@ suppressMessages({
   library(clusterProfiler)
 })
 
-# Fit with lmerTest::lmer() (below), not plain lme4::lmer() -- rectifies
-# a deliberate inconsistency with c2l_downstream_analysis.R/c2l_by_
-# pathology.R, per explicit user request to use one consistent modeling
-# approach throughout the project. With thousands of spots per module
-# fit, plain lme4::lmer() gives joint_tests() no Satterthwaite/Kenward-
-# Roger df to draw on, so it silently falls back to asymptotic (Wald)
-# inference -- df2 = Inf for every term, which mathematically zeroes
-# out partial eta-squared ((df1*F)/(df1*F+df2)) regardless of the true
-# effect. lmerTest::lmer() attaches a real Satterthwaite approximation
-# that emmeans picks up automatically. See c2l_downstream_analysis.R's
-# own header for the full two-round diagnosis of this (the lmerTest
-# switch alone wasn't enough either -- emmeans also has a hard-coded
-# emm_options() default, lmerTest.limit = 3000, checked against the
-# model's own observation count independent of which lmer() built the
-# fit) -- not re-derived here, since this script's own module-score
-# fits are on the same spot population, at the same N scale.
 emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
 data_dir <- "data/wgcna_consensus/"
 results_dir <- "results/wgcna_consensus/"
-
-# Mixed model of module expression by group, per compartment ----------------
 
 message("Reading in module UCell scores")
 
@@ -109,6 +33,7 @@ stats <- vector("list", length(cols))
 joint_tests_list <- vector("list", length(cols))
 names(fit) <- names(emm) <- names(stats) <- names(joint_tests_list) <- color
 
+# Mixed model of module expression by group within each compartment
 for (i in seq_along(cols)){
 
   message(color[i])
@@ -116,15 +41,8 @@ for (i in seq_along(cols)){
   df <- scores %>%
     dplyr::rename(active_col = all_of(cols[i]))
 
-  # One module failing to converge (or erroring outright, e.g. a module
-  # with near-constant scores in some compartment) shouldn't kill every
-  # other module's fit.
   tryCatch({
 
-    # (1 | sample:compartment) added alongside (1 | sample/code), per
-    # explicit user request to match c2l_downstream_analysis.R's own
-    # shared-cells formula exactly (same cross-compartment design) --
-    # not a new design decision made here.
     fit[[i]] <- lmerTest::lmer(active_col ~ group * compartment + (1 | sample/code) + (1 | sample:compartment),
                                data = df)
 
@@ -169,12 +87,7 @@ write.csv(stats_df,
           file = paste0(results_dir, "lmer_group_comparisons.csv"),
           row.names = F)
 
-# Combined module x term joint-tests table -- added alongside the
-# already-existing per-module CSVs above (kept, not removed -- nothing
-# else in this repo reads them, but no reason to drop working output),
-# matching c2l_downstream_analysis.R's own combined-table pattern
-# (list_rbind() + rename "model term" -> "term") so this script's
-# output is directly comparable in shape, not just in df method.
+# Combined module x term joint-tests table
 joint_tests_df <- list_rbind(compact(joint_tests_list))
 
 write.csv(joint_tests_df,
@@ -211,8 +124,6 @@ ggsave(p,
        height = length(cols) * 0.9,
        width = length(cols) * 1.2)
 
-# Gene set overrepresentation analysis on module membership ------------------
-
 message("Loading MSigDB gene sets")
 
 m_t2g <- msigdbr(species = "Homo sapiens",
@@ -237,6 +148,7 @@ background <- modules$gene_name %>% unique()
 module_names <- unique(modules$module)
 module_names <- module_names[module_names != "grey"]
 
+# Overrepresentation analysis on each module's gene membership
 for (j in seq_along(module_names)){
 
   message(paste0(str_to_title(module_names[j]), " module"))
@@ -245,9 +157,6 @@ for (j in seq_along(module_names)){
     filter(module == module_names[j]) %>%
     pull(gene_name)
 
-  # A module could plausibly fail enricher() outright (e.g. too few genes
-  # after intersecting with the term database) -- logged and skipped
-  # rather than killing every other module's enrichment test.
   tryCatch({
 
     em <- enricher(genes,

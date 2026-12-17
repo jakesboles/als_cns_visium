@@ -105,10 +105,6 @@ for (i in seq_along(runs)) {
   meta <- read.csv(paste0(in_dir, "base_spot_metadata.csv"), row.names = 1) %>%
     rownames_to_column("barcode")
   
-  # check.names = FALSE: 08_nmf.py leaves factor columns as bare numeric-
-  # looking strings (e.g. "1".."15") after stripping its own
-  # "mean_nUMI_factors" prefix -- without this, read.csv() would silently
-  # reprefix them to "X1".."X15".
   loadings <- read.csv(paste0(in_dir, "n_fact", ks[i], "_location_factors.csv"),
                        row.names = 1, check.names = FALSE) %>%
     rownames_to_column("barcode")

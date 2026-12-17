@@ -1,49 +1,4 @@
-# MISTy (mistyR), step 4 of 4: collect 09c_misty_fit.R's per-section fits
-# into long tables carrying donor/group, for follow-up statistics and
-# figures. No new model is fit here, and no group test is run: the
-# per-section tables are written so that donor-level comparisons (e.g.
-# lmer(value ~ group * region + (1 | sample)) on a predictor's importance
-# or a target's R^2) can be chosen in a follow-up script, matching this
-# repo's "save the raw numbers, decide thresholds later" convention.
-#
-# For every tissue x model x region (09c's REGIONS: all, GM, WM), from the
-# sections whose 09c manifest says status == "ok":
-#   improvements.csv        per section x target x measure (intra.R2,
-#                           multi.R2, gain.R2, RMSE variants, p-values)
-#   contributions.csv       per section x target x view (fitted view
-#                           weights and their p-values)
-#   importances.csv.gz      per section x view x predictor x target
-#                           (standardized RF importances) -- large,
-#                           especially for lr, hence gzipped
-#   improvements_stats.csv / contributions_stats.csv /
-#   importances_aggregated.csv   mistyR's own cross-section summaries
-# Each per-section table is joined to tissue/code/sample/group from 09c's
-# manifest; the long tables for all combos are stacked with tissue/model/
-# region columns, so one file per kind covers everything.
-#
-# Plus:
-#   delta_r2_nested.csv     multi.R2(struct_path or struct_lig) minus
-#                           multi.R2(struct), per section x target x region:
-#                           what neighborhood pathway activity or ligand
-#                           signal adds beyond neighborhood composition.
-#                           Same target filter in all three models (09c
-#                           filters on target rows only), so targets match.
-#   importances_aggregated_by_group.csv   mistyR's aggregation run
-#                           separately on Control and on ALS (sALS +
-#                           C9orf72) sections, per tissue x model x region
-#   manifest.csv / target_stats.csv       09c's per-section bookkeeping,
-#                           stacked (failed/skipped fits are listed there)
-#   plots/<tissue>_<model>_<region>_*.png   mistyR's own summary plots,
-#                           and plot_contrast_results() Control -> ALS
-#
-# mistyR's plot_*() functions print a plot and return the results object
-# (not a ggplot -- the old mistyr.R's ggsave(p) on that return value was a
-# bug), so each is drawn into an open png() device; multi-page plots
-# (plot_contrast_results(), one page per view) become _01, _02, ... files.
-#
-# NOTE: this session has no cluster/R access -- nothing here was executed.
-# collect_results()'s output fields were checked against mistyR's own
-# GitHub source (R/utils.R).
+# MISTy step 4 of 4: collects 09c's per-section fits into long tables carrying donor/group, for follow-up statistics and figures. No new model is fit and no group test is run here.
 
 suppressMessages({
   library(tidyverse)
@@ -77,8 +32,7 @@ ok <- manifest %>%
   filter(status == "ok") %>%
   mutate(folder_abs = R.utils::getAbsolutePath(folder) %>% str_remove("/$"))
 
-# collect_results() labels every row with the absolute folder path; map
-# that back to the section's identity.
+# Maps collect_results()'s absolute folder path back to the section's identity.
 section_key <- ok %>%
   dplyr::select(folder_abs, tissue, code, sample, group)
 

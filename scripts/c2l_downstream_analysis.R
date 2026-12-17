@@ -6,40 +6,7 @@ suppressMessages({
   library(multcomp)
 })
 
-# Fit with lmerTest::lmer() (below), not plain lme4::lmer() -- with
-# thousands of spots, emmeans::joint_tests() had no Satterthwaite/
-# Kenward-Roger df to draw on from a plain lme4 fit, so it fell back to
-# asymptotic (Wald) inference: df2 = Inf for every term, on every cell.
-# Partial eta-squared ((df1*F)/(df1*F+df2)) is mathematically guaranteed
-# to collapse to 0 whenever df2 = Inf, regardless of the true effect --
-# an earlier version of this analysis computed exactly that (uninformative
-# zeros everywhere), and the raw F/Chisq that emmeans substitutes in the
-# Inf-df2 case isn't usable as an effect size either, since it scales
-# directly with spot count rather than effect magnitude. lmerTest::lmer()
-# attaches a real Satterthwaite df approximation to the fit, which
-# emmeans picks up automatically, giving joint_tests() genuine finite df2
-# and making the eta-squared conversion below meaningful. NOTE: this
-# script's df method was once deliberately left inconsistent with
-# wgcna_consensus_analysis.R (which fit with plain lme4::lmer(), no
-# Satterthwaite) -- that inconsistency has since been rectified, per
-# explicit user request for one consistent modeling approach throughout
-# the project: wgcna_consensus_analysis.R now also fits with
-# lmerTest::lmer() + emm_options(lmerTest.limit = Inf), same as here.
-#
-# df2 was STILL Inf even after the lmerTest switch above -- root cause,
-# confirmed directly against emmeans's own source (cloned rvlenth/emmeans):
-# emm_basis.merMod() (R/helpers.R) checks the model's observation count
-# against a hard-coded emm_options() default, `lmerTest.limit = 3000`,
-# and silently falls back to asymptotic (df2 = Inf) whenever N exceeds
-# it -- independent of which lmer() built the fit. With thousands of
-# spots per model here, every single fit was tripping that guard. It
-# even prints a diagnostic message explaining this, but that message
-# was swallowed by the suppressMessages() already wrapping the
-# joint_tests()/emmeans() calls below. Raising the limit here actually
-# runs Satterthwaite -- per the user, tried interactively once already
-# and runtime scaled prohibitively, hence jobs/c2l_downstream_analysis.sh
-# (250GB/2 days, unmeasured starting point -- check `seff <jobid>` and
-# adjust) rather than an interactive run.
+# Raise emmeans's observation-count limit so joint_tests() uses Satterthwaite df, not asymptotic
 emm_options(lmerTest.limit = Inf)
 
 setwd("/projects/b1169/boles/als_cns_visium")
@@ -74,12 +41,7 @@ sc_c2l <- sc_c2l %>%
 mcx_meta <- read.csv("data/06_c2l_object_prep/mcx_spatial_cell_metadata.csv",
                  row.names = 1)
 
-# Joined explicitly by barcode rather than cbind()'d positionally -- the
-# two tables are independently read CSVs from different pipeline stages,
-# and nothing guarantees their row order stays identical if an earlier
-# step ever starts filtering/reordering spots. inner_join() also means a
-# barcode present in only one table is dropped rather than silently
-# shifting every row after it.
+# Join explicitly by barcode rather than relying on row order
 mcx_meta <- mcx_meta %>% rownames_to_column("barcode")
 mcx_c2l_joined <- mcx_c2l %>% rownames_to_column("barcode")
 mcx_full <- inner_join(mcx_meta, mcx_c2l_joined, by = "barcode")
@@ -135,10 +97,8 @@ for (i in seq_along(shared_cells)){
            group = factor(group, levels = c("Control", "sALS", "C9orf72")))
   
   formula <- as.formula(paste0("log1p(q05_", shared_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample/code) + (1 | sample:compartment)"))
-  
-  # One module failing to converge (or erroring outright, e.g. a module
-  # with near-constant scores in some compartment) shouldn't kill every
-  # other module's fit.
+
+  # Isolate one cell type's fit failure from the rest
   tryCatch({
     
     fit[[i]] <- lmerTest::lmer(formula,
@@ -189,10 +149,8 @@ for (i in seq_along(mcx_unique_cells)){
            group = factor(group, levels = c("Control", "sALS", "C9orf72")))
   
   formula <- as.formula(paste0("log1p(q05_", mcx_unique_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample/code) + (1 | sample:compartment)"))
-  
-  # One module failing to converge (or erroring outright, e.g. a module
-  # with near-constant scores in some compartment) shouldn't kill every
-  # other module's fit.
+
+  # Isolate one cell type's fit failure from the rest
   tryCatch({
     
     fit[[j]] <- lmerTest::lmer(formula,
@@ -244,9 +202,7 @@ for (i in seq_along(sc_unique_cells)){
   
   formula <- as.formula(paste0("log1p(q05_", sc_unique_cells[i], ") ~ group * compartment + log1p(total_estimated_cells_q05) + (1 | sample/code) + (1 | sample:compartment)"))
 
-  # One module failing to converge (or erroring outright, e.g. a module
-  # with near-constant scores in some compartment) shouldn't kill every
-  # other module's fit.
+  # Isolate one cell type's fit failure from the rest
   tryCatch({
 
     fit[[j]] <- lmerTest::lmer(formula,

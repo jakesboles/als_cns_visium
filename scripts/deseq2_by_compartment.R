@@ -1,16 +1,4 @@
-# Pseudobulk DESeq2 differential expression within each anatomical
-# compartment (motor cortex gray matter, motor cortex white matter, spinal
-# cord gray matter, spinal cord white matter), comparing sALS vs Control and
-# C9orf72 vs Control. Counts are pseudobulked per donor (sample), not per
-# Visium section, so a donor with multiple sections of the same tissue
-# still contributes one pseudobulk column. Modeled on
-# als_cns_scrnaseq/r_scripts/deseq2.R's pseudobulk-per-cell-type design,
-# adapted to pseudobulk-per-anatomical-region instead.
-#
-# Non-anatomical feature annotations (pTDP-43, pGA) are handled by a
-# separate follow-up script once those annotations are complete -- this one
-# only covers the region calls from 03b_make_halo_gdfs.py /
-# 04_spot_annotation.R.
+# Pseudobulk DESeq2 by anatomical compartment (mcx GM/WM, sc GM/WM), pseudobulked per donor.
 
 suppressMessages({
   library(tidyverse)
@@ -30,11 +18,6 @@ data_dir <- "data/deseq2_by_compartment/"
 dir.create(data_dir, showWarnings = F, recursive = T)
 
 # Load annotated metadata and raw counts -------------------------------------
-# 04_spot_annotation.R writes out the region-filtered object's own pieces
-# directly: metadata.rds's rownames are the real barcodes (not a separate
-# "barcode" column), and bpcells_data is that same object's raw counts
-# (pre-normalization), already subset to exactly the spots 04 kept -- no
-# need to re-read 02_qc.R's unfiltered matrix and re-subset by hand here.
 
 message("Reading in metadata and raw counts")
 
@@ -50,9 +33,7 @@ obj <- CreateSeuratObject(counts = counts, meta.data = meta, assay = "Spatial")
 obj$group <- factor(obj$group, levels = c("Control", "sALS", "C9orf72"))
 obj$sex <- factor(obj$sex)
 
-# Define compartments ---------------------------------------------------
-# Only gray and white matter are analyzed here -- Meninges/Nerve bundle
-# spots exist in the annotated metadata but aren't part of this comparison.
+# Define compartments (GM/WM only) ---------------------------------------
 
 compartments <- data.frame(
   tissue = c("mcx", "mcx", "sc", "sc"),
@@ -62,14 +43,7 @@ compartments <- data.frame(
   file = c("mcx_gm", "mcx_wm", "sc_gm", "sc_wm")
 )
 
-# A pseudobulk sample built from too few spots is mostly zero, which can
-# make every gene contain a zero in some sample -- DESeq2's default
-# median-of-ratios size factor estimation then fails outright ("every gene
-# contains at least one zero, cannot compute log geometric means"). Below
-# this per-donor spot count, that donor is dropped from the compartment's
-# pseudobulk; if too few donors remain in any group after dropping, the
-# whole compartment is skipped rather than run on an unreliable/unbalanced
-# design.
+# Donors below this spot count are dropped from a compartment's pseudobulk.
 min_spots_per_sample <- 10 # change as needed
 min_samples_per_group <- 3 # change as needed
 
@@ -96,10 +70,6 @@ for (i in seq_len(nrow(compartments))){
   spot_counts <- sub@meta.data %>%
     dplyr::count(sample, name = "n_spots")
 
-  # Every donor present in this compartment, whether or not it survives the
-  # min_spots_per_sample filter below -- saved so a skipped/thinned
-  # compartment's sample composition can be checked later without rerunning
-  # anything.
   sample_table <- sub@meta.data %>%
     dplyr::select(sample, group) %>%
     distinct() %>%
@@ -124,13 +94,6 @@ for (i in seq_len(nrow(compartments))){
     next
   }
 
-  # Unlike als_cns_scrnaseq/deseq2.R's orig.ident (which pairs a donor id
-  # with a tissue code using "_", e.g. "AU-066_b"), `sample` here is just
-  # the donor id with hyphens already stripped in 04_spot_annotation.R's
-  # demographics join -- it never contains an underscore, so there's
-  # nothing for AggregateExpression()'s internal "_" -> "-" sanitization of
-  # group.by values to touch, and colnames(exp) can be matched against it
-  # directly.
   meta_comp <- meta_comp %>%
     dplyr::select(-n_spots) %>%
     mutate(age_scale = scale(age, center = T, scale = T)[,1])
@@ -141,12 +104,6 @@ for (i in seq_len(nrow(compartments))){
   meta_comp <- meta_comp[idx, ]
   rownames(meta_comp) <- meta_comp$sample
 
-  # The abundance filter above catches the most common cause of DESeq2's
-  # "every gene contains at least one zero" size factor error, but not
-  # every case (e.g. a gene that's zero in every retained sample even
-  # though each sample individually cleared min_spots_per_sample). Wrap the
-  # whole DESeq2 pipeline so a failure on one compartment is logged and
-  # skipped instead of killing the rest of the script.
   tryCatch({
 
     dds <- DESeqDataSetFromMatrix(countData = exp,

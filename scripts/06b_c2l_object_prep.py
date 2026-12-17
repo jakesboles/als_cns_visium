@@ -1,22 +1,4 @@
-# Assembles 06a_c2l_object_prep.R's per-tissue .mtx/.csv triplets into the
-# .h5ad reference/query objects 07a/07b actually read. See 06a's own
-# header for why the R-to-Python handoff goes through plain .mtx/.csv
-# rather than zellkonverter/reticulate.
-#
-# Builds adata.obsm['spatial'] for each Visium query object from whichever
-# pixel-coordinate columns actually survived into the metadata CSV --
-# needed by cell2location's run_colocation() (08_nmf.py) for its
-# per-sample spatial plots, which fall back to a coordinate-only scatter
-# (cell2location.plt.plot_factor_spatial()) when adata.uns['spatial']
-# (the full tissue image/scalefactors) isn't present, rather than the
-# full histology-backed scanpy sc.pl.spatial(). Wiring up actual tissue
-# images/scalefactors here would be a much bigger lift than this task
-# asked for, and the core Cell2Location deconvolution math itself never
-# needs spatial coordinates at all -- only this one downstream plotting
-# path does. Checks a couple of candidate column name pairs rather than
-# assuming one (this session can't inspect the real metadata.rds columns
-# directly), and warns rather than crashing if neither is found.
-
+# Assembles 06a_c2l_object_prep.R's per-tissue .mtx/.csv triplets into .h5ad objects
 import os
 import sys
 import scanpy as sc
@@ -72,7 +54,6 @@ for tissue in TISSUES:
     adata.var = gene_meta
     adata.var.index = gene_meta["gene"]
 
-    # Fix batch class -- written out as a factor level by R's write.csv()
     adata.obs['batch'] = adata.obs['batch'].astype(str)
 
     adata = add_spatial_coords(adata)

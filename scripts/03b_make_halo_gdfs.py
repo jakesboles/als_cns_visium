@@ -11,26 +11,15 @@ from shapely.ops import unary_union
 from tifffile import imread
 import matplotlib.pyplot as plt
 
-# Print output is redirected to a SLURM log file rather than a terminal, so
-# it's block-buffered by default and won't show up until the buffer fills or
-# the job ends -- this forces line buffering so `tail -f` on the log reflects
-# progress in real time.
+# Line-buffer stdout for the SLURM log
 sys.stdout.reconfigure(line_buffering=True)
 
 os.chdir("/gpfs/projects/b1169/boles/als_cns_visium")
 
-# 03a_make_spot_gdfs.py's output (one GDF of ST spots per sample) -- read
-# from, never written to, here.
+# 03a_make_spot_gdfs.py's output (one GDF of ST spots per sample)
 spot_gdf_dir = "/gpfs/projects/b1169/boles/als_cns_visium/data/03a_make_spot_gdfs/"
 
-# Halo annotations of anatomical regions (gray/white matter, meninges, nerve
-# bundles), organized as one subfolder per annotated region (e.g.
-# mcx_meninges, sc_gm), each containing one geoJSON per annotated sample.
-# Every category under this directory is processed in one run. Annotated
-# features (e.g. pTDP-43, pGA) live alongside this in data/halo_annotations/
-# but are handled separately by 03c_make_halo_feature_gdfs.py, since spots
-# are classified into a region by area coverage but flagged for a feature by
-# any overlap at all -- see that script for why.
+# Halo annotations of anatomical regions, one subfolder per annotated region
 annotations_dir = "/gpfs/projects/b1169/boles/als_cns_visium/data/halo_annotations/anatomy/"
 
 data_dir = "/gpfs/projects/b1169/boles/als_cns_visium/data/03b_make_halo_gdfs/"
@@ -41,29 +30,15 @@ os.makedirs(results_dir, exist_ok=True)
 # Define path to images
 img_dir = "/gpfs/projects/b1042/Gate_Lab/boles/als_motor_circuit_visium/images_for_alignment/"
 
-# Samples excluded from the cohort in 01_obj_creation.R. Checked again here
-# so a stray annotation for an excluded sample (as happened before with
-# AN68-1) never silently gets processed.
+# Samples excluded from the cohort in 01_obj_creation.R
 exclude = ["137-1", "137-2", "AN16-1", "AN68-1", "AN68-2", "AN69-7", "AN69-8"]
 
-# A spot is called "in" a region if more than this fraction of its area is
-# covered by that region's annotated polygon(s), rather than requiring the
-# whole spot to fall inside it. Spots straddling a region boundary are left
-# unclassified for that region either way; any tissue not covered by a
-# majority in any annotated category is meant to be picked up downstream as
-# whichever region wasn't explicitly annotated (e.g. gray matter, once
-# meninges/white matter are accounted for).
+# A spot is called "in" a region if more than this fraction of its area is covered
 OVERLAP_THRESHOLD = 0.5
 
-# Each combined per-category figure is downsampled by this factor before
-# plotting, same rationale as 03a_make_spot_gdfs.py -- keeps memory and file
-# size sane when a category's figure holds ~20+ full-res image crops at once.
+# Downsample factor for image crops in the combined per-category figures
 DOWNSAMPLE = 5
 
-# Saved as PNG rather than PDF: a PDF keeps every spot/ROI as a separate
-# vector path, which balloons file size fast once a figure has dozens of
-# panels each with thousands of spots. A rasterized PNG at this DPI stays
-# small regardless of spot count.
 PLOT_DPI = 150
 
 def convert_to_polygon(geom):
@@ -92,8 +67,7 @@ categories = sorted(
 
 print(f"Found {len(categories)} annotation categories: {', '.join(categories)}")
 
-# Each sample's spot GDF is read at most once no matter how many categories
-# reference it (e.g. AN67-3 shows up in mcx_meninges, mcx_ptdp, and mcx_wm).
+# Cache each sample's spot GDF so it's only read once across categories
 spot_gdf_cache = {}
 
 def load_spot_gdf(sample):
@@ -106,8 +80,7 @@ def load_spot_gdf(sample):
       spot_gdf_cache[sample] = gpd.read_parquet(path)
   return spot_gdf_cache[sample]
 
-# One combined results table per sample, one boolean column per annotated
-# category, built up as categories are processed below.
+# One combined results table per sample, one boolean column per annotated category
 sample_results = {}
 
 for category in categories:
@@ -117,15 +90,12 @@ for category in categories:
 
   print(f"== {category} ({len(geojson_files)} samples) ==")
 
-  # Collected here, then plotted together into one combined figure per
-  # category once the loop below is done.
+  # Collected here, then plotted together into one combined figure per category
   plot_entries = []
 
   for j, geojson_file in enumerate(geojson_files):
 
-    # Halo filenames aren't consistently "<sample>_Scan1..." -- some are
-    # "_Scan2" -- so the sample id is recovered by splitting on the scan
-    # number rather than assuming a fixed suffix.
+    # Recover sample id by splitting on the scan-number suffix
     filename = os.path.basename(geojson_file)
     sample = re.split(r"_Scan[0-9]+", filename)[0]
 
@@ -150,18 +120,7 @@ for category in categories:
     # Remove CRS
     rois = rois.set_crs(None, allow_override=True)
 
-    # Halo's export carries bookkeeping columns alongside the geometry
-    # (object type, lock state, a classification label), and the exact set
-    # of columns isn't guaranteed to be the same across annotation types --
-    # e.g. an AI-model-derived category like mcx_ptdp need not match a
-    # manually-drawn region like mcx_meninges. Since every polygon in a
-    # given category's file is unioned into one region below regardless of
-    # any per-polygon label, none of those columns are actually needed, so
-    # they're dropped unconditionally instead of by name. NOTE: this assumes
-    # every polygon in one file belongs to the single class implied by its
-    # category folder -- if any category's geoJSON actually mixes multiple
-    # classifications that should be treated differently, filter on
-    # `classification` before this line rather than dropping it.
+    # Drop Halo's bookkeeping columns, keeping only geometry
     rois = rois[["geometry"]]
 
     # Convert ROIs to Polygons
@@ -174,13 +133,12 @@ for category in categories:
       print(f"  [{j + 1}/{len(geojson_files)}] {sample}: no valid polygons after conversion, skipping")
       continue
 
-    # Save ROI GDF as GeoParquet (see 03a_make_spot_gdfs.py for why)
+    # Save ROI GDF as GeoParquet
     sample_dir = f"{data_dir}{sample}/"
     os.makedirs(f"{sample_dir}gdf_halo", exist_ok=True)
     rois.to_parquet(f"{sample_dir}gdf_halo/{category}.parquet")
 
-    # Identify ST spots with >OVERLAP_THRESHOLD of their area covered by
-    # this category's (dissolved) annotated region.
+    # Identify ST spots with >OVERLAP_THRESHOLD of their area covered by this region
     roi_union = unary_union(rois.geometry)
     spot_area = spot_gdf.geometry.area
     overlap_area = spot_gdf.geometry.intersection(roi_union).area
@@ -193,8 +151,7 @@ for category in categories:
 
     plot_entries.append((sample, spot_gdf, rois, in_roi))
 
-  # Combined diagnostic figure for this category: one panel per sample
-  # annotated for it, instead of one file per sample to click through.
+  # Combined diagnostic figure for this category: one panel per annotated sample
   if len(plot_entries) == 0:
     print(f"  No samples produced valid ROIs for {category}, skipping its plot")
     continue
@@ -245,9 +202,7 @@ for category in categories:
 
 print(f"Saving combined results tables for {len(sample_results)} samples")
 
-# Save one combined results table per sample (one boolean column per
-# category that sample was annotated for -- a category a sample was never
-# annotated for is simply absent as a column, not filled with a false/NaN).
+# Save one combined results table per sample
 for sample, df in sample_results.items():
   sample_dir = f"{data_dir}{sample}/"
   os.makedirs(f"{sample_dir}results", exist_ok=True)

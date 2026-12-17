@@ -1,65 +1,4 @@
-# MISTy (mistyR), step 3 of 4: fit every model for ONE section (SLURM
-# array task = one row of 09a_misty_setup.R's sections.csv), in each of three target
-# domains, from the views 09b_misty_views.R already saved.
-#
-# Models (MODELS table below -- add a row to add a model):
-#   struct       target: composition | views: neighbor composition
-#                (juxta + para). How well does the neighborhood predict
-#                a spot's cell-type mix, and which neighbors matter.
-#   struct_path  struct + neighbor pathway activity (juxta + para)
-#   struct_lig   struct + ligand expression over a wide field (para)
-#                The two nested models exist only for a delta R^2 against
-#                struct, computed in 09d: what pathway activity or ligand
-#                signaling around a spot explains of its composition beyond
-#                what its neighbors' composition already does.
-#   func         target: PROGENy pathway activity | views: same-spot
-#                composition + neighbor composition (juxta + para). Which
-#                cell types (e.g. Microglia4), here or nearby, go with
-#                which pathway being active.
-#   lr           target: receptor expression | views: same-spot receptors
-#                (intra) + ligand expression over a wide field (para).
-#                mistyR's own ligand -> receptor design.
-#
-# Same-spot pathway/ligand/receptor views are deliberately NOT predictors
-# of composition: a spot's own expression is largely its own cell types'
-# markers, so it would "explain" composition circularly. Only neighbors'
-# signals enter the composition models.
-#
-# bypass.intra: TRUE for struct*/func, so mistyR's intraview contributes
-# only a constant baseline. For composition targets this is required, not
-# a preference: prop_q05 sums to 1 per spot, so the other cell types at the
-# same spot predict the target nearly exactly and would swamp every other
-# view. With the intraview bypassed, intra.R2 ~ 0 and multi.R2 is the
-# variance explained by the remaining views. lr keeps the intraview, as
-# the mistyR vignette does, so ligand gain is beyond same-spot receptors.
-#
-# Target domains (REGIONS): "all" = GM + WM spots, "GM", "WM". Views are
-# whole-section (09b); only target ROWS are subset (mistyR::filter_views()),
-# so a WM spot's neighborhood still includes the GM next to it. Meninges/
-# Nerve bundle spots are never targets but do count as neighbors.
-#
-# Per fit, targets are dropped if zero-variance or nonzero in fewer than
-# MIN_TARGET_NONZERO of that domain's spots (run_misty() errors on zero
-# variance, and a near-absent cell type in one region gives a meaningless
-# R^2). Zero-variance predictor columns are dropped too. Dropped targets
-# are recorded in the target-stats table, so absence is visible later.
-#
-# Outputs, per fit: data/09_misty/09c_fit/<tissue>/<model>/<region>/<code>/
-# (run_misty()'s raw performance/coefficients/importances files, wiped
-# first so a rerun never mixes old and new targets). Per section:
-# data/09_misty/09c_fit/manifest/<tissue>_<code>.csv (one row per
-# model x region: status, spot counts, predictors per view, runtime) and
-# data/09_misty/09c_fit/target_stats/<tissue>_<code>.csv (per target: mean,
-# variance, fraction nonzero, kept or dropped).
-#
-# Parallelism: run_misty() maps over targets with furrr, so the future
-# plan below uses this task's SLURM_CPUS_PER_TASK. Unmeasured -- if it
-# behaves like 07a's torch threading did (slower with more workers), set
-# workers to 1.
-#
-# NOTE: this session has no cluster/R access -- nothing here was executed.
-# run_misty()/filter_views() arguments were checked against mistyR's own
-# GitHub source.
+# MISTy step 3 of 4: fit every model, in each target domain, for one section (array task = one row of 09a's sections.csv), from the views 09b already saved.
 
 suppressMessages({
   library(tidyverse)
@@ -84,9 +23,7 @@ NUM_TREES <- 100            # ranger default in mistyR
 FOCAL_CELL <- "Microglia4"  # only for manifest counts (sanitized name, see 09b cell_type_names.csv)
 FOCAL_HIGH <- 0.10          # composition proportion counted as "focal-high"
 
-# view: name of the saved 09b view; abbrev: the label mistyR uses in its
-# output (contributions/importances "view" column). The first row of each
-# model is the intraview (its columns are the targets).
+# view: name of the saved 09b view; abbrev: the label mistyR uses in its output. The first row of each model is the intraview (its columns are the targets).
 MODELS <- tribble(
   ~model,        ~bypass_intra, ~views,
   "struct",      TRUE,  list(c(view = "comp", abbrev = "intra"),
@@ -122,8 +59,6 @@ message(paste0("Task ", task_id, ": ", section$tissue, " ", section$code,
                " (", section$group, ", donor ", section$sample, ")"))
 
 if (!file.exists(section$file)) {
-  # 09b's task for this section failed or hasn't run; exit non-zero so it
-  # shows as FAILED in sacct rather than silently producing nothing.
   message(paste0("No saved views at ", section$file, " -- rerun 09b for task ", task_id))
   quit(save = "no", status = 1)
 }
@@ -199,8 +134,7 @@ for (m in seq_len(nrow(MODELS))) {
       keep_targets <- ts$target[ts$kept]
       if (length(keep_targets) == 0) stop("no target passes the variance/nonzero filter")
 
-      # Assemble the whole-section views, then subset rows to the target
-      # domain (filter_views() slices every view's data identically).
+      # Assembles the whole-section views, then subsets rows to the target domain.
       intra <- sec$views[[unname(view_spec[[1]]["view"])]][, keep_targets, drop = F]
       misty_views <- create_initial_view(intra, unique.id = paste(sec$tissue, sec$code, model, region, sep = "_"))
       for (v in view_spec[-1]) {
@@ -210,8 +144,7 @@ for (m in seq_len(nrow(MODELS))) {
       }
       misty_views <- filter_views(misty_views, rows)
 
-      # Constant predictor columns (e.g. a ligand silent across WM) carry
-      # nothing; drop them after the row subset.
+      # Drops constant predictor columns after the row subset.
       n_pred <- c()
       for (nm in setdiff(names(misty_views), c("intraview", "misty.uniqueid"))) {
         d <- misty_views[[nm]]$data

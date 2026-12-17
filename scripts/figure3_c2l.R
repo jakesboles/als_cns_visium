@@ -13,21 +13,11 @@ plots_dir <- "figures/figure3/"
 
 source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 
-# Draft scatterpie figure -- one mcx section, one sc section. Not wired up
-# to save anything yet, per explicit request -- just the code to look at
-# interactively. Same example sections as figure3_spatial_overview.R
-# (JSB146-7 for mcx, AN72-4 for sc), for consistency with that figure.
+# Draft scatterpie figure (unused draft)
 
-label_type <- "discrete"  # fewer, coarser cell types -- ~13-14 categories
-                          # is already a lot of pie slices to read; the
-                          # microglia_subtypes label set would make this
-                          # illegible (same reasoning as c2l_downstream_
-                          # analysis.R's choice, and matching the ~13-
-                          # category scale gatelabNW/als_immune_public's
-                          # own scatterpie script used)
+label_type <- "discrete"
 
-# Load 04's full CNS Seurat object (same BPCells pattern as
-# figure3_spatial_overview.R) ------------------------------------------------
+# Load 04's Visium object
 
 visium_meta <- readRDS("data/04_spot_annotation/metadata.rds")
 visium_counts <- open_matrix_dir("data/04_spot_annotation/bpcells_data")
@@ -50,13 +40,8 @@ sc_c2l <- read.csv(paste0("results/07_c2l/sc_", label_type, "/c2l_spot_metadata.
 # 
 #   s <- subset(visium_obj, code == section)
 # 
-#   # 07c's per-combo metadata -- prop_q05_<celltype> columns are already
-#   # normalized composition (fraction of that spot's estimated cells),
-#   # the right shape for pie slices. Joined explicitly by barcode, not
-#   # cbind()'d -- same reasoning as c2l_downstream_analysis.R's own fix:
-#   # nothing should be trusted to stay in matching row order across two
-#   # independently-read tables.
-#   if (tissue == "mcx") { 
+#   # join C2L composition by barcode
+#   if (tissue == "mcx") {
 #     c2l <- mcx_c2l
 #   }
 #   
@@ -79,9 +64,7 @@ sc_c2l <- read.csv(paste0("results/07_c2l/sc_", label_type, "/c2l_spot_metadata.
 #   colnames(coords) <- c("coord_y", "coord_x")
 #   class(coords) <- "numeric"
 # 
-#   # plotSpatialScatterpie() matches x/y positionally, not by rowname --
-#   # force props into coords' own row order explicitly rather than
-#   # trusting s_meta/coords to already agree.
+#   # reorder props to match coords row order
 #   props <- s_meta[rownames(coords), ] %>%
 #     dplyr::select(starts_with("prop_q05_"))
 #   colnames(props) <- str_remove_all(colnames(props), "prop_q05_")
@@ -95,9 +78,7 @@ sc_c2l <- read.csv(paste0("results/07_c2l/sc_", label_type, "/c2l_spot_metadata.
 #     y = props,
 #     cell_types = colnames(props),
 #     img = FALSE,
-#     pie_scale = 0.4   # unverified starting point -- tune against the
-#                        # actual rendered plot; gatelabNW's own script
-#                        # used 0.215 at a different spot density/figure size
+#     pie_scale = 0.4
 #   ) +
 #     scale_fill_manual(values = DiscretePalette_scCustomize(length(colnames(props)),
 #                                                             "polychrome")) +
@@ -116,8 +97,7 @@ sc_c2l <- read.csv(paste0("results/07_c2l/sc_", label_type, "/c2l_spot_metadata.
 # p_mcx
 # p_sc
 
-# Unified cell-type palette for MCX + SC spatial deconvolution plots
-# Unified cell-type palette for MCX + SC (spatial C2L + snRNA UMAP)
+# Unified cell-type palette for MCX + SC
 celltype_cols <- c(
   # Excitatory neurons
   `L2-3 EN` = "#BDD9EF",

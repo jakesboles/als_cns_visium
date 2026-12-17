@@ -119,21 +119,7 @@ save_figure(last_plot(),
             filename = paste0(plots_dir, "deseq2_bars_by_compartment.pdf"),
             height = 1.75, width = 2.2)
 
-# Fold-change scatter between any two DESeq2 comparisons --------------------
-# Modeled on als_cns_scrnaseq/r_scripts/deseq_viz2.R's plot_fc_scatter() --
-# a function rather than a fixed block, so any two (compartment, contrast)
-# comparisons can be plotted against each other without editing the body
-# each time. Uses the same raw (non-LFC-shrunk) results CSVs and "X" gene
-# column as the bar chart above, and the same p_thresh/lfc_thresh already
-# defined up top, so "DEG" means the same thing in every plot this script
-# makes. Only genes significant in at least one of the two comparisons are
-# plotted (same as the sibling repo's version), not the whole transcriptome
-# background.
-#
-# Departure from the sibling repo's version: the top label_n genes (by
-# distance from the origin -- see below) are labeled directly on the plot
-# via ggrepel, colored to match their sig_group so a labeled gene's color
-# still says which comparison(s) it's significant in.
+# Fold-change scatter between any two DESeq2 comparisons
 
 plots_dir <- paste0(plots_dir0, "supp5/")
 dir.create(plots_dir,
@@ -172,10 +158,7 @@ plot_fc_scatter <- function(compartment_1, contrast_1, compartment_2, contrast_2
            )) %>%
     filter(sig_group != "Neither")
 
-  # Ranked by Euclidean distance from the origin, not by either axis alone
-  # -- that rewards a gene for being an outlier on EITHER comparison (or
-  # both), rather than always favoring whichever comparison happens to have
-  # larger fold changes overall.
+  # rank genes by Euclidean distance from the origin
   label_df <- df %>%
     # filter(sig_group == "Both") %>%
     mutate(dist = sqrt(log2FoldChange_1^2 + log2FoldChange_2^2)) %>%
@@ -230,27 +213,7 @@ save_figure(p,
             filename = paste0(plots_dir, "multivolcano_mcx_wm_vs_sc_wm_c9als.pdf"),
             width = 3.5, height = 3)
 
-# Upset plot of DEGs across all 8 sets ---------------------------------------
-# 4 compartments (mcx GM, mcx WM, sc GM, sc WM) x 2 contrasts (sALS vs
-# Control, C9orf72 vs Control) = 8 DEG sets, all pairwise/higher-order
-# overlaps shown. Ported from als_cns_scrnaseq/r_scripts/deseq_viz2.R's
-# ComplexUpset-based microglia upset plot (file_paths -> missing-file check
-# -> per-set DEG lists -> intersect_df membership matrix -> upset() with a
-# custom intersection_matrix/theme), generalized from that script's 4 sets
-# (2 tissues x 2 groups) to this project's 8 (2 tissues x 2 anatomical
-# compartments x 2 groups).
-#
-# The sibling script's version also colors specific "shared" intersections
-# (a highlight_group fill + matching upset_query() calls on the matrix) --
-# deliberately dropped here rather than mechanically extended, since that
-# logic was a fully-specified AND/NOT condition across exactly 2 tissues x
-# 2 groups (4 sets), and there's no single obvious way to generalize it to
-# 4 compartments x 2 groups (8 sets): a literal extension (e.g. requiring
-# significance in all 4 compartments for one contrast) is a much stricter
-# condition than the original 2-tissue version and would likely highlight
-# almost nothing. Everything else about the sibling script's structure and
-# styling (labeller, matrix geom, theme) is kept as close to the original
-# as possible.
+# Upset plot of DEGs across all 8 sets (4 compartments x 2 contrasts)
 
 file_paths <- c(
   sALS_mcx_gm = paste0(results_dir, "/mcx_gm/sALS_vs_Control.csv"),
@@ -276,11 +239,6 @@ list_names <- names(file_paths)
 list <- lapply(file_paths, read.csv)
 names(list) <- list_names
 
-# Same DEG definition (p_thresh/lfc_thresh, defined at the top of this
-# script) as the bar chart and fold-change scatter above, not the sibling
-# script's own hardcoded 0.05/log2(1.5) -- this script already
-# parameterizes both, so every plot it makes should stay in sync if either
-# threshold ever changes.
 for (i in seq_along(list)){
   list[[i]] <- list[[i]] %>%
     filter(padj < p_thresh &
@@ -373,17 +331,7 @@ upset(intersect_df, list_names,
         plot.margin = margin(0, 0, 0, 0))
 dev.off()
 
-# GSEA plots --------------------------------------------------------------
-
-# Brings in deseq2_gsea.R's output (results/deseq2_by_compartment/<compartment>/
-# <contrast>_GSEA.csv) in both tissues and both groups.
-# GSEA()'s own default pvalueCutoff already restricts what deseq2_gsea.R
-# saved to nominally significant pathways, so no additional significance
-# filtering is applied here beyond picking the top N per comparison.
-# "top_n" pathways are taken per comparison, then the union of those
-# across all 4 comparisons is plotted so the same pathway's behavior can
-# be compared across tissue/group even if it wasn't top-ranked in every
-# comparison.
+# GSEA plots
 
 gsea_files <- expand.grid(compartment = c("mcx_gm", "mcx_wm", "sc_gm", "sc_wm"),
                           contrast = c("sALS_vs_Control", "C9orf72_vs_Control"),

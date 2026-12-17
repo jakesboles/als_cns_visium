@@ -1,99 +1,24 @@
-# Follow-up to 08_nmf.py: summarizes three diagnostics across the
-# n_fact=5-25 sweep for each of the 2 (tissue, region) combos (mcx
-# whole, sc whole -- 08_nmf.py no longer runs per-compartment combos at
-# all, see that script's own header for why), so a "best" n_fact --
-# highest variance explained, without near-duplicate ("redundant")
-# archetypes, while still training stably across restarts -- can be
-# chosen by inspection rather than baked into an automated cutoff here.
-# Per explicit user request, and matching this repo's established
-# "give the raw numbers, don't bake in a threshold" philosophy (see
-# 07c_c2l_spot_metadata.py's own enrichment-threshold decision) -- this
-# writes one combined metrics table plus one elbow-style comparison
-# plot per combo, and stops there; no automated single-n_fact pick.
+# Follow-up to 08_nmf.py: summarizes diagnostics across the n_fact=5-25 sweep
+# for each (tissue, region) combo, so a "best" n_fact can be chosen by
+# inspection -- variance explained, restart/factor stability, redundancy,
+# and per-factor/per-pair representation and donor/section spread. Writes
+# combined metrics tables plus one elbow-style comparison plot per combo; no
+# automated single-n_fact pick.
 #
-# EXTENDED (second pass), still threshold-free -- three more questions
-# per model, each answered with raw numbers:
-# 1. Is any single factor unstable, sparse or redundant? The original
-#    summaries are means/maxes over factors, which can hide one bad
-#    factor (a mean stability of 0.97 can be 4 perfect factors + 1 at
-#    0.85). Adds worst-factor stability, the spread of PCHA varexpl
-#    across restarts (local optima), CLR-based composition redundancy
-#    (raw-proportion correlation is dominated by whichever cell type is
-#    most abundant -- e.g. oligodendrocytes in any WM-heavy archetype),
-#    and factor persistence from n_fact-1 to n_fact.
-# 2. How well represented is each factor? Per-factor table: share of
-#    total tissue, fraction of spots it dominates, how evenly its
-#    weight is spread over spots, effective number of cell types in
-#    its composition, and spatial coherence (correlation of each spot's
-#    weight with its hex neighbours' mean, within section).
-# 3. Is a factor carried by a few sections/donors (a split, not
-#    biology)? Per-factor effective number of donors/sections carrying
-#    it (inverse Simpson on size-adjusted mean weights), the largest
-#    single-donor share, and the fraction of spot-level variance in its
-#    weight explained by section (or donor) BEYOND what GM/WM region
-#    explains. Plus a per-pair table: for every factor pair, composition
-#    and spatial correlation and the Spearman correlation of their
-#    per-section mean weights -- "twins" (similar composition, opposite
-#    sections) are the signature of a section split -- and how much of
-#    the donor-level log-ratio between the two is explained by disease
-#    group. That last number is a CONFOUNDING diagnostic only: do not
-#    pick n_fact to maximise it (circular).
-# Spot weights used throughout are PCHA's own S matrix
-# (post_sample_means["location_factors"]), whose rows are convex
-# weights summing to 1 per spot (confirmed against cell2location's
-# ArchetypalAnalysis.fit(): location_factors = S.T from PCHA(X.T)),
-# so they are already per-spot shares -- not nUMI_factors, which are
-# rescaled by each archetype's total abundance. Archetype compositions
-# are cell_type_factors (XC) normalised to sum to 1 per archetype.
-# Donor/section/group/region/array coordinates come from
-# data/06_c2l_object_prep/<tissue>_spatial_cell_metadata.csv, joined
-# by barcode against mod.obs_names (same barcodes, see
-# 07c_c2l_spot_metadata.py's join-key note); array_row/array_col are
-# optional -- spatial coherence is skipped (NaN) if absent. New
-# outputs, alongside the original two:
-#   n_fact_factor_diagnostics.csv   one row per (combo, n_fact, factor)
-#   n_fact_factor_pairs.csv         one row per (combo, n_fact, pair)
-#   n_fact_factor_donor_weights.csv long table, donor x factor mean weight
-# and a fourth panel on the elbow plot (worst-factor representation).
+# Outputs: n_fact_model_selection_metrics.csv, n_fact_factor_diagnostics.csv
+# (per factor), n_fact_factor_pairs.csv (per factor pair),
+# n_fact_factor_donor_weights.csv (donor x factor mean weight), and
+# {combo}_n_fact_elbow.png.
 #
 # Reads each (combo, n_fact) task's already-pickled
-# data/08_nmf/{LABEL_SET}/{combo}_n_fact{n}_nmf_res.pkl (08_nmf.py's
-# own final save) -- no retraining, no GPU/heavy compute, just loading
-# already-fit models and computing cheap derived summaries from their
-# already-fit parameters. Not a SLURM array (see
-# jobs/08_nmf_model_selection.sh) -- 42 total (combo, n_fact) pickles
-# to load, each a modest-sized trained model object (location_factors:
-# n_obs x n_fact, cell_type_factors: n_var x n_fact), cheap enough to
-# loop over in one process -- matches 07c_c2l_spot_metadata.py's own
-# "not a SLURM array -- cheap enough" precedent for a pure
-# aggregation/reshaping step.
+# data/08_nmf/{LABEL_SET}/{combo}_n_fact{n}_nmf_res.pkl -- no retraining.
 #
-# LABEL_SET: must match whichever label set 08_nmf.py was actually run
-# against most recently -- see the constant below and 08_nmf.py's own
-# header for why its output paths are namespaced by label set (so a
-# "discrete" run and a "microglia_subtypes" run can coexist on disk
-# without overwriting each other). This script's own output is
-# namespaced the same way, so re-running it after switching LABEL_SET
-# produces a parallel, non-overwriting set of results too.
+# LABEL_SET must match whichever label set 08_nmf.py was run against; output
+# here is namespaced the same way.
 #
-# IMPORTANT, confirmed directly against Python's own pickle class-
-# resolution mechanism: unpickling each nmf_res.pkl requires
-# _ArchetypalAnalysisCompat (defined in 08_nmf.py) to be importable as
-# (module="__main__", qualname="_ArchetypalAnalysisCompat") at load
-# time -- pickle reconstructs a class instance via
-# getattr(sys.modules[module], qualname), it never stores the class
-# object itself. This is the exact same mechanism documented in
-# 08_nmf.py's own header as the root cause of a real PicklingError
-# found on the cluster. Since 08_nmf.py is always run as a standalone
-# script (python3 scripts/08_nmf.py), its own top-level
-# _ArchetypalAnalysisCompat class was bound to
-# __main__._ArchetypalAnalysisCompat when each pickle was written -- so
-# THIS script, also always run standalone, must define the identical
-# class at its own top level for pickle.load() to resolve it the same
-# way. Duplicated here verbatim rather than imported from 08_nmf.py
-# (which is a script meant to be run, not an importable module, and
-# this repo has no shared-utility-module convention to factor it into
-# instead).
+# _ArchetypalAnalysisCompat is duplicated verbatim from 08_nmf.py: pickle
+# resolves a class via (module="__main__", qualname), so this script must
+# define the identical class at its own top level to unpickle the models.
 
 import os
 import sys
@@ -110,10 +35,6 @@ sys.stdout.reconfigure(line_buffering=True)
 PROJECT_ROOT = "/projects/b1169/boles/als_cns_visium"
 
 
-# Duplicated verbatim from 08_nmf.py -- see header note above for why
-# this exact duplication (not an import) is required for unpickling.
-# __name__/__qualname__ are deliberately left at their natural values
-# too, for the same pickling reason documented in 08_nmf.py.
 class _ArchetypalAnalysisCompat(_ArchetypalAnalysis):
     def __init__(self, *args, init=None, nmf_kwd_args=None, alpha=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -135,24 +56,18 @@ class _ArchetypalAnalysisCompat(_ArchetypalAnalysis):
         )
 
 
-# Same LABEL_SET/combo/n_fact grid as 08_nmf.py -- kept as separate
-# literals (not imported) since 08_nmf.py is a script, not an
-# importable module; if any of this changes, update both files.
+# Same LABEL_SET/combo/n_fact grid as 08_nmf.py
 LABEL_SET = "microglia_subtypes"
 COMBOS = [
     ("mcx", "whole"), ("sc", "whole"),
 ]
 N_FACT_VALUES = list(range(5, 26))
 
-# Both namespaced by LABEL_SET, matching 08_nmf.py's own paths exactly
-# -- see the header note above for why.
 data_dir = f"data/08_nmf/{LABEL_SET}/"
-results_dir = f"results/08_nmf/{LABEL_SET}/"  # shared with 08_nmf.py's own per-combo output -- no new subfolder beyond that, per this repo's downstream-analysis-script convention
+results_dir = f"results/08_nmf/{LABEL_SET}/"
 meta_dir = "data/06_c2l_object_prep/"
 
-# Pseudocount for CLR / log-ratios on proportions -- small relative to
-# any proportion worth interpreting, large enough to keep exact zeros
-# (archetypes can sit on a face of the simplex) finite.
+# Pseudocount for CLR / log-ratios on proportions
 EPS = 1e-3
 
 # Visium hex-grid neighbours in (array_row, array_col) coordinates.
@@ -160,25 +75,7 @@ HEX_OFFSETS = [(0, -2), (0, 2), (1, -1), (1, 1), (-1, -1), (-1, 1)]
 
 
 def aligned_corr(fac1, fac2):
-    """Best-match correlation between columns of fac1/fac2 (factors in
-    columns, same orientation ArchetypalAnalysis itself uses) --
-    reimplements BaseModel.align_plot_stability()'s own alignment
-    numerically (confirmed directly against
-    cell2location/models/base/base_model.py) instead of only plotting
-    it: Pearson correlation between every column pair, best 1:1 match
-    via linear_sum_assignment (Hungarian algorithm on 2 - corr, which
-    maximizes total correlation), returning the matched pairs' own
-    correlations.
-
-    NOTE: despite evaluate_stability()'s own docstring language, this
-    is Pearson correlation (np.corrcoef), not cosine similarity -- the
-    two coincide only when the compared vectors are already zero-mean,
-    which these non-negative factor loadings generally aren't. Using
-    the exact quantity the library already computes (and only plots)
-    rather than a literal cosine similarity, since the goal here is to
-    put a number on that existing diagnostic, not introduce a different
-    one.
-    """
+    """Best-match Pearson correlation between columns of fac1/fac2, via linear_sum_assignment."""
     corr = np.corrcoef(fac1, fac2, rowvar=False)
     n = fac1.shape[1]
     corr = corr[:n, n:]
@@ -188,18 +85,7 @@ def aligned_corr(fac1, fac2):
 
 
 def stability_scores(mod):
-    """Mean best-match correlation of cell_type_factors/location_factors
-    between training restart 1 and every other restart -- the exact
-    same comparisons evaluate_stability() makes (init_1 vs init_i for
-    i=2..n_restarts; confirmed against ArchetypalAnalysis.
-    evaluate_stability()'s own loop), just averaged into one number per
-    node instead of only plotted. mod.results (populated by fit(), one
-    entry per restart) is plain object state with no custom pickle
-    hook on BaseModel/ArchetypalAnalysis (confirmed by grepping both
-    for __reduce__/__getstate__/__setstate__ -- none), so it survives
-    the plain pickle.dump()/pickle.load() round trip run_colocation()
-    uses, same as every other attribute on mod.
-    """
+    """Mean and worst best-match correlation of cell_type_factors/location_factors between restart 1 and every other restart."""
     restart_names = sorted(mod.results.keys(), key=lambda s: int(s.split("_")[1]))
     ref = restart_names[0]
     others = restart_names[1:]
@@ -213,9 +99,6 @@ def stability_scores(mod):
             mod.results[ref]["post_sample_means"]["location_factors"],
             mod.results[other]["post_sample_means"]["location_factors"],
         ))
-    # mean: the original summary (unchanged). min: the worst single
-    # matched factor over every restart comparison -- see the EXTENDED
-    # header note for why a mean alone can hide one unstable factor.
     return {
         "ct_mean": float(np.mean([s.mean() for s in ct_scores])),
         "loc_mean": float(np.mean([s.mean() for s in loc_scores])),
@@ -225,34 +108,14 @@ def stability_scores(mod):
 
 
 def restart_varexpl(mod):
-    """PCHA varexpl of every restart, in restart order. A wide spread
-    means PCHA is landing in different local optima at this n_fact --
-    and the retained model (mod.samples) is simply the LAST restart,
-    not the best one (see redundancy_scores' docstring), so it's worth
-    knowing whether it's a typical fit."""
+    """PCHA varexpl of every restart, in restart order."""
     restart_names = sorted(mod.results.keys(), key=lambda s: int(s.split("_")[1]))
     return np.array([float(mod.results[r]["post_sample_means"]["varexpl"])
                      for r in restart_names])
 
 
 def redundancy_scores(mod):
-    """Within THIS n_fact's retained model (mod.samples -- the last
-    training restart processed by fit(), not a best-of-restarts
-    selection; confirmed directly against ArchetypalAnalysis.fit()'s
-    own `self.samples = self.results[name]` reassignment inside its
-    restart loop, which is unconditional and not keyed on SSE/varexpl
-    at all -- the restarts are purely for the stability check above,
-    not for picking a winner), the largest off-diagonal pairwise
-    correlation between any two factors: in cell-type composition
-    (mod.cell_type_fractions, confirmed populated by sample2df(),
-    already called on this object inside run_colocation() before it
-    was pickled) and in spatial pattern (mod.location_factors_df, same).
-    High = some pair of archetypes is a near-duplicate in that respect.
-    Reported as two raw numbers, not collapsed into a single pass/fail
-    flag or threshold -- matching this repo's established preference
-    (see 07c_c2l_spot_metadata.py) for leaving cutoff calls to be made
-    while actually inspecting results, not baked in here.
-    """
+    """Largest off-diagonal pairwise correlation between any two factors, in cell-type composition and in spatial pattern."""
     ct = mod.cell_type_fractions.to_numpy()
     loc = mod.location_factors_df.to_numpy()
     n_fact = ct.shape[1]
@@ -279,9 +142,7 @@ def load_spot_meta(tissue):
 
 
 def align_meta(meta, obs_names):
-    """Reindex spot metadata to the model's own obs_names. Returns the
-    aligned frame and a boolean mask of spots that matched; diagnostics
-    that need metadata use only matched spots."""
+    """Reindex spot metadata to the model's own obs_names; returns the aligned frame and a match mask."""
     aligned = meta.reindex(pd.Index(obs_names))
     ok = aligned["code"].notna().to_numpy()
     if ok.mean() < 1:
@@ -307,10 +168,7 @@ def hex_neighbour_pairs(code, row, col):
 
 
 def neighbour_coherence(share, code, pairs):
-    """Per factor: Pearson r between each spot's weight and the mean
-    weight of its hex neighbours, after removing each section's own
-    mean (so between-section differences can't inflate it). ~0 = salt-
-    and-pepper noise; high = spatially contiguous domain."""
+    """Per factor: Pearson r between each spot's weight and its hex neighbours' mean, within section."""
     ii, jj = pairs
     n, k = share.shape
     centred = share - pd.DataFrame(share).groupby(code).transform("mean").to_numpy()
@@ -333,11 +191,7 @@ def ss_between(y, labels):
 
 
 def eta2_beyond_region(y, region, unit):
-    """Fraction of spot-level variance in y explained by region alone,
-    and the EXTRA fraction explained by unit (section or donor) on top
-    of region (between-cell SS of region x unit minus that of region,
-    over total SS). A large extra fraction means the factor's weight
-    depends on which section/donor a spot came from, not just GM/WM."""
+    """Fraction of spot-level variance in y explained by region, and the extra fraction explained by unit beyond region."""
     tot = float(((y - y.mean()) ** 2).sum())
     if tot == 0:
         return np.nan, np.nan
@@ -348,10 +202,7 @@ def eta2_beyond_region(y, region, unit):
 
 
 def eff_number(means):
-    """Inverse Simpson of non-negative unit means (size-adjusted: each
-    donor/section counts once, whatever its spot count). Equals the
-    number of units if the factor is spread evenly, 1 if it lives in
-    one unit."""
+    """Inverse Simpson of non-negative unit means (size-adjusted)."""
     m = np.clip(np.asarray(means, dtype=float), 0, None)
     if m.sum() == 0:
         return np.nan
@@ -508,8 +359,7 @@ def main():
                 res_dict = pickle.load(f)
             mod = res_dict[f"n_fact{n_fact}"]["mod"]
 
-            # Variance explained -- see the original notes: PCHA's own
-            # varexpl (1 - SSE/SST), and R^2 of the reconstruction vs data.
+            # PCHA's own varexpl, and R^2 of the reconstruction vs data
             varexpl = float(mod.samples["post_sample_means"]["varexpl"])
             mod.compute_expected()
             recon_r = float(np.corrcoef(mod.mu.flatten(), mod.X_data.flatten())[0, 1])
@@ -554,9 +404,7 @@ def main():
     pd.DataFrame(pair_rows).to_csv(f"{results_dir}n_fact_factor_pairs.csv", index=False)
     pd.DataFrame(donor_rows).to_csv(f"{results_dir}n_fact_factor_donor_weights.csv", index=False)
 
-    # Per-combo elbow-style plot, now 4 panels: the original 3 (with the
-    # worst-factor stability and CLR redundancy added as dashed lines)
-    # plus worst-factor representation.
+    # Per-combo elbow-style plot, 4 panels
     for combo, sub in metrics.groupby("combo"):
         sub = sub.sort_values("n_fact")
         fig, axes = plt.subplots(4, 1, figsize=(6, 13), sharex=True)

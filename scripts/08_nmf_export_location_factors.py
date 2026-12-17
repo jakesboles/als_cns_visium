@@ -1,61 +1,14 @@
-# Targeted fix for a real bug found in 08_nmf.py, confirmed directly against
-# cell2location's own source (BayraktarLab/cell2location, cloned/read on
-# GitHub): n_fact<K>_location_factors.csv is NOT the per-spot convex
-# archetype weights it's named for. 08_nmf.py builds it from
-# mod.location_factors_df, and ArchetypalAnalysis.sample2df()'s default
-# node_name is "nUMI_factors", not "location_factors" --
-#   "location_factors": np.array(S.T)                          (fit())
-#   "nUMI_factors":      np.array(S.T) * np.array(XC).sum(0)    (fit())
-# i.e. nUMI_factors is location_factors rescaled by a PER-ARCHETYPE
-# (per-column) total abundance, not a per-row renormalization -- so its
-# values are not bounded [0,1] and don't sum to 1 per spot. This is
-# exactly why nmf_downstream_analysis.R's glmmTMB(family = ordbeta())
-# fit failed on every single factor with "y values must be 0 <= y <= 1":
-# it was reading the wrong quantity.
+# Fixes a mislabeled output of 08_nmf.py: n_fact<K>_location_factors.csv, as
+# that script writes it, is actually ArchetypalAnalysis's nUMI_factors (not
+# bounded [0,1], doesn't sum to 1 per spot), not the true convex
+# location_factors weights. Re-exports a corrected CSV for the two
+# (combo, n_fact) pairs in use, directly from the already-pickled models'
+# mod.samples["post_sample_means"]["location_factors"] -- no retraining.
+# Overwrites the same path nmf_downstream_analysis.R reads from.
 #
-# NOT a 08_nmf.py rewrite (deferred, per explicit user request) -- this
-# script instead reads the already-pickled, already-fit models for just
-# the two (combo, n_fact) pairs actually in use (mcx_whole K=15,
-# sc_whole K=18) and re-exports a corrected CSV directly from
-# mod.samples["post_sample_means"]["location_factors"] (the real convex
-# weights -- confirmed via ArchetypalAnalysis.fit()'s own assignment
-# above). No retraining: the full posterior-samples dict, including this
-# key, is still intact inside the pickle. Overwrites the same path
-# nmf_downstream_analysis.R already reads from
-# (results/08_nmf/<label_set>/<combo>/n_fact<K>_location_factors.csv) --
-# a drop-in fix, no R-script changes needed.
-#
-# mod.obs_names/mod.fact_names, both used below exactly as sample2df()
-# itself uses them, are now confirmed real attributes (not an assumption
-# carried over from 08_nmf_model_selection.py) -- directly quoted from
-# ArchetypalAnalysis.sample2df()'s own source:
-#   pd.DataFrame.from_records(self.samples["post_sample_means"][node_name],
-#                              index=self.obs_names,
-#                              columns=["mean_" + node_name + i for i in self.fact_names])
-#
-# Sanity check added below (new here, not in 08_nmf.py/08_nmf_model_
-# selection.py): after building the corrected matrix, verify every row
-# sums to ~1 and every value is in [0,1] before writing, and fail loudly
-# if not. PCHA's own archetypal-analysis constraint (confirmed via
-# ArchetypalAnalysis's own docstring: sum_r i_sr = 1) should guarantee
-# this, but that constraint is enforced inside py_pcha's own
-# optimization, not re-validated anywhere in cell2location's wrapper --
-# this check exists so a second real data problem, if there is one,
-# surfaces here (seconds, no cluster time) rather than inside another
-# submitted glmmTMB job.
-#
-# Needs the cell2location conda env (same as 08_nmf.py/
-# 08_nmf_model_selection.py) for the unpickle to succeed --
-# _ArchetypalAnalysisCompat is duplicated verbatim from those scripts,
-# for the same reason documented in their own headers: pickle resolves
-# a class by (module, qualname), and this class was bound to
-# __main__._ArchetypalAnalysisCompat when the pickles were written, so
-# any standalone script unpickling them must define the identical class
-# at its own top level.
-#
-# NOTE: this session has no cluster/Python access -- written and checked
-# by reading cell2location's actual source directly (not guessed), but
-# not executed.
+# Needs the cell2location conda env for the unpickle to succeed;
+# _ArchetypalAnalysisCompat is duplicated verbatim from 08_nmf.py since
+# pickle resolves a class by (module, qualname).
 
 import os
 import sys
@@ -67,10 +20,7 @@ from cell2location.models.downstream import ArchetypalAnalysis as _ArchetypalAna
 PROJECT_ROOT = "/projects/b1169/boles/als_cns_visium"
 LABEL_SET = "microglia_subtypes"
 
-# The two (tissue, region, n_fact) choices actually in use, matching
-# nmf_downstream_analysis.R's own TISSUE_CONFIG. Add more rows here if
-# the chosen K ever changes or a third combo is added -- nothing else
-# in this script is tissue-specific.
+# (tissue, region, n_fact) choices in use, matching nmf_downstream_analysis.R's TISSUE_CONFIG
 TARGETS = [
     ("mcx", "whole", 15),
     ("sc", "whole", 18),
@@ -112,10 +62,7 @@ def main():
             res_dict = pickle.load(f)
         mod = res_dict[f"n_fact{n_fact}"]["mod"]
 
-        # The real convex weights -- NOT mod.location_factors_df, which
-        # is nUMI_factors (see header). Built the same way sample2df()
-        # itself builds location_factors_df, just pointed at the correct
-        # posterior-samples key directly.
+        # The real convex weights, not mod.location_factors_df (nUMI_factors)
         loadings = pd.DataFrame(
             mod.samples["post_sample_means"]["location_factors"],
             index=mod.obs_names,

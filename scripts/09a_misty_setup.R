@@ -1,32 +1,4 @@
-# MISTy (mistyR), step 1 of 4: everything that has to be decided ONCE
-# for a whole tissue, before 09b_misty_views.R builds each section's views
-# as its own SLURM array task. No views are built here.
-#
-# Why this is split out: the views step used to loop over every section in one job,
-# which held memory across sections and ran out of memory after ~23 of
-# them. Per-section work now runs as an array (09b_misty_views.R, one task
-# per section). Anything that must be identical across all of a tissue's
-# sections -- so fits stay comparable across donors -- is decided here and
-# saved, so array tasks never recompute (or disagree on) it:
-#   - the PROGENy network (decoupleR::get_progeny, top PROGENY_TOP genes)
-#   - the OmniPath ligand/receptor lists, filtered once per tissue to genes
-#     detected (> 0) in >= MIN_DETECT of that tissue's spots
-#   - the composition columns (07c prop_q05_*) and their sanitized names
-#   - the section list: one row per section = one 09b array task, and the
-#     same table 09c uses for its own array
-# It also does the only network access in 09b (both OmniPath downloads),
-# so array tasks never hit OmniPath at all.
-#
-# Outputs:
-#   data/09_misty/09a_setup/setup.rds     shared resources for 09b tasks
-#   data/09_misty/09a_setup/sections.csv  task_id -> tissue/code/sample/group/file
-#   results/09_misty/09a_setup/           per-tissue gene lists with detection
-#     fractions, known LR pairs among kept genes (<tissue>_lr_pairs.csv),
-#     cell-type name map, and a copy of sections.csv
-#
-# NOTE: this session has no cluster/R access -- nothing here was executed;
-# syntax-checked with parse() only. Same code as the tissue-level part of
-# the previous single-job 09b, moved here unchanged apart from saving.
+# MISTy step 1 of 4: tissue-level setup shared by 09b_misty_views.R's array tasks.
 
 suppressMessages({
   library(tidyverse)
@@ -53,9 +25,6 @@ PROGENY_TOP <- 500  # PROGENy footprint genes per pathway
 
 # Helpers ---------------------------------------------------------------------
 
-# Same function 09b_misty_views.R uses (kept identical in both scripts; the
-# names it produces are saved here and reused there). See 09b's header for
-# why sanitized names matter inside mistyR.
 sanitize_names <- function(x, prefix = "") {
   x <- str_replace_all(x, "[^A-Za-z0-9]", "_")
   x <- if_else(str_detect(x, "^[A-Za-z]"), x, paste0("X", x))
