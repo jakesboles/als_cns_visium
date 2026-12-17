@@ -18,6 +18,8 @@ dir.create(plot_dir, showWarnings = F, recursive = T)
 
 ALS_GROUPS <- c("sALS", "C9orf72")
 CONTRAST_CUTOFF <- 1
+NESTED_MODELS <- c("struct_path", "struct_lig", "struct_ligres")
+OVERWRITE <- FALSE
 
 combine_mode <- "combine" %in% commandArgs(trailingOnly = TRUE)
 
@@ -68,12 +70,12 @@ if (combine_mode) {
   # Nested delta R^2
   if (nrow(improvements) > 0) {
     r2 <- improvements %>%
-      filter(measure == "multi.R2", model %in% c("struct", "struct_path", "struct_lig")) %>%
+      filter(measure == "multi.R2", model %in% c("struct", NESTED_MODELS)) %>%
       dplyr::select(tissue, code, sample, group, region, target, model, value) %>%
       pivot_wider(names_from = model, values_from = value)
 
     delta <- list()
-    for (nested in c("struct_path", "struct_lig")) {
+    for (nested in NESTED_MODELS) {
       if (all(c("struct", nested) %in% colnames(r2))) {
         delta[[nested]] <- r2 %>%
           filter(!is.na(struct), !is.na(.data[[nested]])) %>%
@@ -106,6 +108,10 @@ region <- combos$region[task_id]
 key <- combos$key[task_id]
 combo_dir <- paste0(data_dir, "combos/", key, "/")
 dir.create(combo_dir, showWarnings = F, recursive = T)
+if (file.exists(paste0(combo_dir, "importances_aggregated.csv")) && !OVERWRITE) {
+  message(paste0("  ", key, " already aggregated -- skipping; set OVERWRITE <- TRUE to redo"))
+  quit(save = "no", status = 0)
+}
 message(paste0("=== ", key, " ==="))
 
 n_workers <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", unset = "1"))
