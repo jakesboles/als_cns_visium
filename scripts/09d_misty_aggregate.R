@@ -19,7 +19,6 @@ dir.create(plot_dir, showWarnings = F, recursive = T)
 ALS_GROUPS <- c("sALS", "C9orf72")
 CONTRAST_CUTOFF <- 1
 NESTED_MODELS <- c("struct_path", "struct_lig", "struct_ligres")
-OVERWRITE <- FALSE
 
 combine_mode <- "combine" %in% commandArgs(trailingOnly = TRUE)
 
@@ -108,10 +107,6 @@ region <- combos$region[task_id]
 key <- combos$key[task_id]
 combo_dir <- paste0(data_dir, "combos/", key, "/")
 dir.create(combo_dir, showWarnings = F, recursive = T)
-if (file.exists(paste0(combo_dir, "importances_aggregated.csv")) && !OVERWRITE) {
-  message(paste0("  ", key, " already aggregated -- skipping; set OVERWRITE <- TRUE to redo"))
-  quit(save = "no", status = 0)
-}
 message(paste0("=== ", key, " ==="))
 
 n_workers <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", unset = "1"))

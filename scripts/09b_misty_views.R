@@ -17,6 +17,7 @@ data_dir <- "data/09_misty/09b_views/"
 results_dir <- "results/09_misty/09b_views/"
 dir.create(paste0(data_dir, "section_info/"), showWarnings = F, recursive = T)
 dir.create(paste0(results_dir, "progeny/"), showWarnings = F, recursive = T)
+dir.create(paste0(results_dir, "ligand_composition_r2/"), showWarnings = F, recursive = T)
 
 # Parameters ------------------------------------------------------------------
 
@@ -33,7 +34,7 @@ OVERWRITE <- FALSE
 PATHO_FEATURES <- c("ptdp", "pga")
 
 REQUIRED_VIEWS <- c("comp", "comp_juxta", "comp_para", "path", "path_juxta", "path_para",
-                    "lig_para", "rec", "patho", "patho_juxta", "patho_para")
+                    "lig_para", "lig_para_res", "rec", "patho", "patho_juxta", "patho_para")
 
 # Helpers ---------------------------------------------------------------------
 
@@ -200,6 +201,22 @@ path_nb <- misty_neighbor_views(path, geometry, juxta_geometry, juxta_thr = juxt
                                 para_l = para_l, juxta_prefix = "pj_", para_prefix = "pp_")
 message("  ligand paraview")
 lig_nb <- misty_neighbor_views(lig, geometry, para_l = ligand_l, para_prefix = "lp_")
+
+# Ligand paraview with neighborhood composition (juxta, para, and para at the ligand bandwidth) regressed out
+message("  composition-adjusted ligand paraview")
+comp_lig_l <- misty_neighbor_views(comp, geometry, para_l = ligand_l, para_prefix = "cl_")$para
+covars <- cbind(comp_nb$juxta, comp_nb$para, comp_lig_l)
+covars <- covars[, map_lgl(covars, ~ var(.x) > 0), drop = F]
+L <- as.matrix(lig_nb$para)
+lig_fit <- lm.fit(cbind(intercept = 1, as.matrix(covars)), L)
+lig_res <- as.data.frame(lig_fit$residuals)
+colnames(lig_res) <- str_replace(colnames(L), "^lp_", "lx_")
+rownames(lig_res) <- barcodes
+tibble(tissue = tissue, code = code, ligand = str_remove(colnames(L), "^lp_"),
+       r2_on_composition = 1 - colSums(lig_fit$residuals^2) / colSums(sweep(L, 2, colMeans(L))^2),
+       n_covariates = ncol(covars), covariate_rank = lig_fit$rank, n_spots = nrow(L)) %>%
+  write.csv(paste0(results_dir, "ligand_composition_r2/", tissue, "_", code, ".csv"), row.names = F)
+rm(lig_fit, L, comp_lig_l, covars)
 message("  pathology views")
 patho_nb <- misty_neighbor_views(patho, geometry, juxta_geometry, juxta_thr = juxta_r,
                                  para_l = para_l, juxta_prefix = "xj_", para_prefix = "xp_")
@@ -212,6 +229,7 @@ views <- list(
   path_juxta = path_nb$juxta,
   path_para = path_nb$para,
   lig_para = lig_nb$para,
+  lig_para_res = lig_res,
   rec = rec,
   patho = patho,
   patho_juxta = patho_nb$juxta,
