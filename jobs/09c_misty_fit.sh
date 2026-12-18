@@ -16,5 +16,6 @@
 
 module load R/4.4.0
 module load hdf5/1.14.1-2-gcc-12.3.0
+module load gsl/2.7.1-gcc-12.3.0
 
 Rscript "/gpfs/projects/b1169/boles/als_cns_visium/scripts/09c_misty_fit.R"
