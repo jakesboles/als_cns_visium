@@ -306,16 +306,20 @@ save_figure(last_plot(),
 
 
 df %>% 
-  group_by(compartment, group, celltype) %>% 
+  group_by(tissue, region, group, celltype) %>% 
   summarize(prop_q05 = median(prop_q05)) %>% 
   ungroup() %>%
+  mutate(tissue = factor(tissue, 
+                         levels = c("mcx", "sc"),
+                         labels = c("MCX", "SC"))) %>%
   # group_by(celltype) %>%
   # mutate(prop_q05 = scale(prop_q05)[,1]) %>%
   ggplot(aes(y = group,
              x = celltype)) + 
-  facet_wrap(. ~ compartment, 
-             ncol = 1,
-             strip.position = "right") + 
+  # facet_wrap(. ~ compartment, 
+  #            ncol = 1,
+  #            strip.position = "right") + 
+  facet_grid(tissue ~ region) +
   geom_tile(aes(fill = prop_q05),
             color = "gray60") + 
   scale_y_discrete(expand = c(0, 0),
@@ -336,9 +340,10 @@ df %>%
         strip.text = element_text(margin = margin(t = 1, b = 1, r = 2, l = 2)),
         legend.box.spacing = unit(0.01, "cm"),
         legend.spacing.y = unit(0.01, "cm"),
+        legend.text = element_text(margin = margin(l = 1)),
         plot.margin = margin(0, 0, 0, 0),
         plot.title = element_text(margin = margin(b = 1, "cm")),
         panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5))
 save_figure(last_plot(),
             filename = paste0(plots_dir, "microglia_subtypes_c2l_heatmap.pdf"),
-            height = 2.8, width = 2.3)
+            height = 1.25, width = 2.75)
