@@ -6,6 +6,11 @@ suppressMessages({
   library(future)
 })
 
+# mistyR's meta-model needs ridge's compiled code (GSL); stop before any fit or manifest is written if it can't load
+tryCatch(loadNamespace("ridge"), error = function(e) {
+  stop("ridge (used by mistyR's meta-model) failed to load; load the GSL module in the job script or reinstall ridge.\n", conditionMessage(e))
+})
+
 setwd("/projects/b1169/boles/als_cns_visium")
 
 setup_dir <- "data/09_misty/09a_setup/"  # sections.csv (task_id -> section) lives here
