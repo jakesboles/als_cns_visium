@@ -117,7 +117,7 @@ df %>%
         plot.margin = margin(0, 0, 0, 0))
 save_figure(last_plot(),
             filename = paste0(plots_dir, "deseq2_bars_by_compartment.pdf"),
-            height = 1.75, width = 2.2)
+            height = 1.75, width = 1.75)
 
 # Fold-change scatter between any two DESeq2 comparisons
 
@@ -186,34 +186,36 @@ plot_fc_scatter <- function(compartment_1, contrast_1, compartment_2, contrast_2
           plot.title = element_text(margin = margin(b = 1, "cm")))
 }
 
-p <- plot_fc_scatter("mcx_wm", "sALS_vs_Control", "mcx_wm", "C9orf72_vs_Control",
+p <- plot_fc_scatter("sc_wm", "sALS_vs_Control", "sc_wm", "C9orf72_vs_Control",
                      label_1 = "sALS", label_2 = "C9orf72-ALS",
                      label_n = 10) + 
   scale_color_manual(values = c("darkslategray", "#CC00FF", "#0CAA00")) + 
-  ggtitle("MCX WM DEGs in ALS")
+  ggtitle("SC WM DEGs in ALS")
 save_figure(p,
-            filename = paste0(plots_dir, "multivolcano_mcx_wm_sals_vs_c9als.pdf"),
+            filename = paste0(plots_dir, "multivolcano_sc_wm_sals_vs_c9als.pdf"),
             width = 3.5, height = 3)
 
-p <- plot_fc_scatter("mcx_wm", "sALS_vs_Control", "mcx_gm", "sALS_vs_Control",
+p <- plot_fc_scatter("sc_wm", "sALS_vs_Control", "sc_gm", "sALS_vs_Control",
                 label_1 = "White matter", label_2 = "Gray matter",
                 label_n = 10) + 
   scale_color_manual(values = c("darkslategray", "#B5652E", "#5E87B0")) + 
-  ggtitle("MCX DEGs in sALS vs controls")
+  ggtitle("SC DEGs in sALS vs controls")
 save_figure(p,
-            filename = paste0(plots_dir, "multivolcano_mcx_wm_vs_gm_sals.pdf"),
+            filename = paste0(plots_dir, "multivolcano_sc_wm_vs_gm_sals.pdf"),
             width = 3.5, height = 3)
 
-p <- plot_fc_scatter("mcx_wm", "C9orf72_vs_Control", "sc_wm", "C9orf72_vs_Control",
+p <- plot_fc_scatter("mcx_wm", "sALS_vs_Control", "sc_wm", "sALS_vs_Control",
                 label_1 = "Motor cortex", label_2 = "Spinal cord",
                 label_n = 10) + 
   scale_color_manual(values = c("darkslategray", "#0073C2", "#EFC000")) + 
-  ggtitle("WM DEGs in C9orf72 vs controls")
+  ggtitle("WM DEGs in sALS vs controls")
 save_figure(p,
-            filename = paste0(plots_dir, "multivolcano_mcx_wm_vs_sc_wm_c9als.pdf"),
+            filename = paste0(plots_dir, "multivolcano_mcx_wm_vs_sc_wm_sals.pdf"),
             width = 3.5, height = 3)
 
 # Upset plot of DEGs across all 8 sets (4 compartments x 2 contrasts)
+
+plots_dir <- paste0(plots_dir0, "figure3/")
 
 file_paths <- c(
   sALS_mcx_gm = paste0(results_dir, "/mcx_gm/sALS_vs_Control.csv"),
@@ -258,12 +260,36 @@ for (i in seq_along(list)){
     dplyr::rename(!!sym(col) := "x")
 }
 
+highlight <- function(intersect, hex) {
+  list(
+    upset_query(intersect = intersect, fill = hex, only_components = "Intersection size"),
+    upset_query(intersect = intersect, color = hex, only_components = "intersections_matrix")
+  )
+}
+
 pdf(file = paste0(plots_dir, "regional_degs_upset.pdf"),
-    height = 1.75, width = 2.5)
+    height = 1.75, width = 2.55)
+
+queries = unlist(list(
+  highlight(c("C9-ALS_mcx_wm", "sALS_mcx_wm"), "#93BDE6"),
+  highlight(c("C9-ALS_sc_wm", "sALS_sc_wm"), "#93BDE6"),
+  highlight(c("C9-ALS_mcx_gm", "sALS_mcx_gm"), "#B5652E"),
+  highlight(c("C9-ALS_sc_gm", "sALS_sc_gm"), "#B5652E"),
+  highlight(c("sALS_sc_gm", "sALS_mcx_gm"), "#B5652E"),
+  highlight(c("sALS_sc_gm", "sALS_mcx_gm", "C9-ALS_mcx_gm"), "#B5652E"),
+  highlight(c("C9-ALS_mcx_wm", "C9-ALS_sc_wm"), "#93BDE6"),
+  highlight(c("sALS_mcx_wm", "sALS_sc_wm"), "#93BDE6"),
+  highlight(c("sALS_sc_wm", "C9-ALS_sc_wm", "sALS_mcx_wm"), "#93BDE6"),
+  highlight(c("sALS_sc_wm", "C9-ALS_sc_wm", "C9-ALS_mcx_wm"), "#93BDE6"),
+  highlight(c("sALS_sc_wm", "C9-ALS_sc_wm", "C9-ALS_mcx_wm", "sALS_mcx_wm"), "#93BDE6"),
+  highlight(c("sALS_sc_wm", "sALS_sc_gm"), "#EFC000"),
+  highlight(c("sALS_sc_wm", "sALS_sc_gm", "C9-ALS_sc_wm"), "#EFC000"),
+  highlight(c("C9-ALS_sc_wm", "sALS_sc_gm"), "#EFC000")
+), recursive = FALSE)
 
 upset(intersect_df, list_names,
       set_sizes = F,
-      min_size = 15,
+      min_size = 25,
       keep_empty_groups = F,
       stripes = "white",
       wrap = T,
@@ -280,8 +306,8 @@ upset(intersect_df, list_names,
        "C9-ALS_sc_wm" = "C9orf72-ALS SC WM"
      )),
      matrix = (intersection_matrix(
-       geom = geom_point(shape = 19, size = 1),
-       segment = geom_segment(linewidth = 0.5),
+       geom = geom_point(shape = 19, size = 0.5),
+       segment = geom_segment(linewidth = 0.25),
        outline_color = list(active = "white", inactive = "white")
      )),
      base_annotations = list(
@@ -290,23 +316,7 @@ upset(intersect_df, list_names,
          scale_y_continuous(expand = c(0, 0)) +
          ylab("# DEGs")
      ),
-     queries = list(
-       upset_query(intersect = c("C9-ALS_mcx_wm", "sALS_mcx_wm"),
-                   color = "#93BDE6", fill = "#93BDE6"),
-                   # only_components = "intersections_matrix"),
-       upset_query(intersect = c("C9-ALS_mcx_gm", "sALS_mcx_gm"),
-                   color = "#B5652E", fill = "#B5652E"),
-                   # only_components = "intersections_matrix"),
-       upset_query(intersect = c("C9-ALS_mcx_wm", "C9-ALS_sc_wm"),
-                   color = "#93BDE6", fill = "#93BDE6")
-                   # only_components = "intersections_matrix")
-       # upset_query(intersect = c("sALS_mcx_wm", "sALS_sc_wm"),
-                   # color = "#93BDE6", fill = "#93BDE6"),
-       # upset_query(intersect = c("sALS_mcx_wm", "sALS_sc_wm", "C9-ALS_mcx_wm"),
-                   # color = "#93BDE6", fill = "#93BDE6")
-       # upset_query(intersect = c("sALS_mcx_wm", "sALS_mcx_gm", "C9-ALS_mcx_wm", "C9-ALS_mcx_gm"),
-                   # color = "#0073C2", fill = "#0073C2")
-     ),
+     queries = queries,
      theme = upset_modify_themes(
        list(
          'Intersection size' = theme_linedraw() + theme_als_project() +
@@ -333,6 +343,8 @@ dev.off()
 
 # GSEA plots
 
+plots_dir <- paste0(plots_dir0, "supp5/")
+
 gsea_files <- expand.grid(compartment = c("mcx_gm", "mcx_wm", "sc_gm", "sc_wm"),
                           contrast = c("sALS_vs_Control", "C9orf72_vs_Control"),
                           stringsAsFactors = F) %>%
@@ -348,31 +360,32 @@ if (length(missing) > 0){
               "cell type/tissue/contrast."))
 }
 
+db <- "GOBP"
+
 gsea_all <- gsea_files %>%
   mutate(data = map(path, read.csv)) %>%
   unnest(data)
 
 top_pathways <- gsea_all %>%
-  filter(compartment != "sc_gm" & 
-           setSize > 50 &
-           str_detect(X, "REACTOME")) %>%
-  group_by(compartment, contrast) %>%
-  slice_max(NES, n = 5) %>%
-  ungroup() %>%
+  filter(setSize > 50 &
+           str_detect(X, db)) %>%
+  slice_max(order_by = NES,
+            n = 5, 
+            by = c(compartment, contrast)) %>%
   pull(ID) %>%
   unique()
 
 plot_df <- gsea_all %>%
   filter(ID %in% top_pathways)
 
-pathway_order <- plot_df %>%
-  group_by(ID) %>%
-  summarize(mean_abs_nes = mean(abs(NES))) %>%
-  arrange(mean_abs_nes) %>%
-  pull(ID)
-
-plot_df <- plot_df %>%
-  mutate(ID = factor(ID, levels = pathway_order))
+# pathway_order <- plot_df %>%
+#   group_by(ID) %>%
+#   summarize(mean_abs_nes = mean(abs(NES))) %>%
+#   arrange(mean_abs_nes) %>%
+#   pull(ID)
+# 
+# plot_df <- plot_df %>%
+#   mutate(ID = factor(ID, levels = pathway_order))
 
 # plot_df %>% 
 #   mutate(compartment = factor(compartment,
@@ -394,17 +407,19 @@ plot_df <- plot_df %>%
 plot_df %>% 
   mutate(compartment = factor(compartment,
                               levels = c("mcx_wm", "mcx_gm", "sc_wm", "sc_gm"),
-                              labels = c("MCX\nWM", "MCX\nGM", "SC\nWM", "SC\nGM")),
+                              labels = c("MCX WM", "MCX GM", "SC WM", "SC GM")),
          group = factor(group, levels = c("sALS", "C9orf72-ALS")),
-         ID = str_remove_all(ID, "REACTOME_") %>% str_replace_all("_", " ")) %>% 
-  ggplot(aes(x = group, y = ID, fill = NES)) + 
+         ID = ID %>% 
+           str_remove_all(paste0(db, "_")) %>% 
+           str_replace_all("_", " ")) %>% 
+  ggplot(aes(x = compartment, y = ID, fill = NES)) + 
   geom_tile(color = "gray60") + 
   scale_fill_paletteer_c("grDevices::YlOrRd",
                          direction = -1) + 
   scale_y_discrete(expand = c(0, 0),
-                   labels = label_wrap(width = 40)) +
+                   limits = rev(str_remove_all(top_pathways, paste0(db, "_")) %>% str_replace_all("_", " "))) +
   scale_x_discrete(expand = c(0, 0)) +
-  facet_wrap(. ~ compartment,
+  facet_wrap(. ~ group,
              strip.position = "top",
              nrow = 1) +
   theme_minimal() + 
@@ -423,4 +438,4 @@ plot_df %>%
         panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5))
 save_figure(last_plot(),
             filename = paste0(plots_dir, "de_ora_heatmap.pdf"),
-            height = 3, width = 3.25)
+            height = 3, width = 3.55)
