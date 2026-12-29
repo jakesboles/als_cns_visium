@@ -27,7 +27,7 @@ dir.create(paste0(results_dir, "plots/"), showWarnings = F, recursive = T)
 # Must match 10a_misty_fit.R's settings and these models' rows of its MODELS table
 REGIONS <- c("GM")
 MIN_TARGET_SPOTS <- 100
-MIN_TARGET_NONZERO <- 0.05
+MIN_TARGET_NONZERO <- 0.01
 SEED <- 42
 NUM_TREES <- 100
 SHAP_MODELS <- tribble(
@@ -50,6 +50,27 @@ view_labels <- c(spot.comp = "Cell types, same spot", juxta.comp = "Cell types, 
 
 sections <- read.csv(paste0(setup_dir, "sections.csv"))
 
+# Rank-based AUC (Mann-Whitney); NA without both classes
+auc <- function(pred, y) {
+  pos <- y > 0; n1 <- sum(pos); n0 <- sum(!pos)
+  if (n1 == 0 || n0 == 0) return(NA_real_)
+  (sum(rank(pred)[pos]) - n1 * (n1 + 1) / 2) / (n1 * n0)
+}
+
+# Cross-validated linear combination of the views' out-of-bag predictions
+cv_combined <- function(P, y, folds = 10, seed = SEED) {
+  set.seed(seed)
+  f <- sample(rep_len(seq_len(folds), length(y)))
+  out <- numeric(length(y))
+  for (k in seq_len(folds)) {
+    tr <- f != k
+    b <- lm.fit(cbind(1, P[tr, , drop = F]), y[tr])$coefficients
+    b[is.na(b)] <- 0
+    out[!tr] <- cbind(1, P[!tr, , drop = F]) %*% b
+  }
+  out
+}
+
 # Summarize mode: aggregate across donors, plot ------------------------------
 
 if (summarize_mode) {
@@ -59,11 +80,33 @@ if (summarize_mode) {
   by_section <- map_dfr(secs, "summary")
   dependence <- map_dfr(secs, "dependence")
   checks <- map_dfr(secs, "checks")
+  performance <- map_dfr(secs, "performance")
 
   write.csv(by_section, paste0(results_dir, "shap_by_section.csv"), row.names = F)
   write.csv(checks, paste0(results_dir, "refit_check.csv"), row.names = F)
   message("Refit vs 10a importances: ", sum(checks$identical, na.rm = T), " of ", sum(!is.na(checks$identical)),
           " view fits identical; ", sum(is.na(checks$identical)), " without a 10a file to compare")
+
+  write.csv(performance, paste0(results_dir, "auc_by_section.csv"), row.names = F)
+  perf_sum <- performance %>%
+    group_by(tissue, model, region, view) %>%
+    summarize(n_sections = n(), median_auc = median(oob_auc, na.rm = T),
+              min_auc = min(oob_auc, na.rm = T), max_auc = max(oob_auc, na.rm = T),
+              frac_above_0.5 = mean(oob_auc > 0.5, na.rm = T), .groups = "drop")
+  write.csv(perf_sum, paste0(results_dir, "auc_summary.csv"), row.names = F)
+  print(perf_sum, n = Inf)
+
+  p <- performance %>%
+    mutate(view = factor(view, levels = c(names(view_labels), "combined"))) %>%
+    ggplot(aes(view, oob_auc)) +
+    geom_hline(yintercept = 0.5, linetype = "dashed", colour = "grey60") +
+    geom_point(aes(colour = group), position = position_jitter(width = .15, seed = SEED), size = 1.2) +
+    stat_summary(fun = median, geom = "crossbar", width = .5, linewidth = .3) +
+    facet_grid(tissue ~ model) +
+    labs(x = NULL, y = paste0("Out-of-bag AUC (", TARGET, ")"), colour = NULL,
+         title = paste0(TARGET, ": how well each view separates positive from negative spots")) +
+    theme_classic(base_size = 9) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+  ggsave(paste0(results_dir, "plots/auc_by_view.png"), p, width = 8, height = 5, dpi = 300)
 
   shap_sum <- by_section %>%
     group_by(tissue, model, region, view, Predictor) %>%
@@ -134,7 +177,7 @@ if (task_id > nrow(sections)) {
 section <- sections[task_id, ]
 out_file <- paste0(data_dir, "sections/", section$tissue, "_", section$code, ".rds")
 message("Task ", task_id, ": ", section$tissue, " ", section$code, " -- target ", TARGET)
-if (file.exists(out_file) && !OVERWRITE) {
+if (file.exists(out_file) && !OVERWRITE && "performance" %in% names(readRDS(out_file))) {
   message("Already done (", out_file, ") -- set OVERWRITE <- TRUE to redo")
   quit(save = "no", status = 0)
 }
@@ -150,6 +193,7 @@ y_all <- sec$views$patho[[TARGET]]
 summary_out <- list()
 dependence_out <- list()
 checks_out <- list()
+perf_out <- list()
 
 for (m in seq_len(nrow(SHAP_MODELS))) {
   model <- SHAP_MODELS$model[m]
@@ -163,6 +207,7 @@ for (m in seq_len(nrow(SHAP_MODELS))) {
     }
     set.seed(SEED)
     shap_rows <- sort(sample(length(rows), min(N_SHAP_SPOTS, length(rows))))
+    oob <- list()
 
     for (v in SHAP_MODELS$views[[m]]) {
       view <- unname(v["view"]); abbrev <- unname(v["abbrev"])
@@ -178,7 +223,9 @@ for (m in seq_len(nrow(SHAP_MODELS))) {
       # Refit check against the importances 10a saved for this view
       imp_file <- paste0(fit_dir, sec$tissue, "/", model, "/", region, "/", sec$code, "/importances_", TARGET, "_", abbrev, ".txt")
       chk <- tibble(tissue = sec$tissue, code = sec$code, model = model, region = region, view = abbrev,
-                    identical = NA, max_abs_diff = NA_real_, oob_r2 = fit$r.squared)
+                    identical = NA, max_abs_diff = NA_real_, oob_r2 = fit$r.squared,
+                    oob_auc = auc(fit$predictions, y))
+      oob[[abbrev]] <- fit$predictions
       if (file.exists(imp_file)) {
         saved <- read_csv(imp_file, show_col_types = F)
         both <- inner_join(saved, enframe(fit$variable.importance, "target", "refit"), by = "target")
@@ -207,9 +254,19 @@ for (m in seq_len(nrow(SHAP_MODELS))) {
                model = model, region = region, view = abbrev, Predictor = p, value = Xs[[p]], shap = S[[p]])
       })
     }
+
+    # Out-of-bag AUC per view and for the views combined (10-fold CV linear model on their OOB predictions)
+    P <- do.call(cbind, oob)
+    perf_out[[paste(model, region)]] <- tibble(
+      tissue = sec$tissue, code = sec$code, sample = sec$sample, group = sec$group,
+      model = model, region = region, view = c(names(oob), "combined"),
+      n_target_spots = length(rows), n_pos = sum(y > 0),
+      oob_auc = c(map_dbl(oob, ~ auc(.x, y)), auc(cv_combined(P, y), y))
+    )
   }
 }
 
-saveRDS(list(summary = bind_rows(summary_out), dependence = bind_rows(dependence_out), checks = bind_rows(checks_out)),
+saveRDS(list(summary = bind_rows(summary_out), dependence = bind_rows(dependence_out), checks = bind_rows(checks_out),
+             performance = bind_rows(perf_out)),
         file = out_file)
 message("Done")
