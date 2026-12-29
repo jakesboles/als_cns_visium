@@ -34,6 +34,8 @@ raw_sum <- raw_cor %>%
   summarize(median_raw_rho = median(raw_rho), .groups = "drop") %>% 
   dplyr::rename("Predictor" = "predictor")
 
+
+# Structural predictors only ----------------------------------------------
 # check names(shap_sum) and adjust the join/column names if they differ
 df <- shap_sum %>%
   filter(model == "struct" & 
@@ -217,3 +219,51 @@ df %>%
 save_figure(last_plot(),
             filename = paste0(plots_dir, "misty_shap_regional_multivolcano.pdf"),
             height = 2.5, width = 3.65)
+
+# Ligand predictors -------------------------------------------------------
+df <- shap_sum %>%
+  filter(model == "struct_ligres" & 
+           region != "all" & 
+           view == "para.ligres") %>%
+  inner_join(raw_sum, by = c("tissue", "region", "Predictor"))
+
+df %>%
+  mutate(median_mean_abs_shap = median_mean_abs_shap * 1000) %>%
+  ggplot(aes(x = median_raw_rho,
+             y = median_mean_abs_shap)) + 
+  geom_vline(xintercept = 0,
+             color = "gray60",
+             linewidth = 0.5,
+             linetype = "dashed") +
+  facet_grid(tissue ~ region,
+             labeller = labeller(tissue = function(X) str_to_upper(X))) + 
+  geom_point(size = 0.5) + 
+  # ggrepel::geom_text_repel(data = volcano_labs,
+  #                          aes(label = predictor,
+  #                              color = predictor),
+  #                          size = 5 / .pt,
+  #                          show.legend = F,
+  #                          seed = 42,                    # reproducible layout
+  #                          # force = 5,
+  #                          # force_pull = 0.5,
+  #                          max.overlaps = Inf,            # never drop a label
+  #                          box.padding = 0.6,             # space around label
+  #                          point.padding = 0.4,           # space around the point it's labeling
+  #                          min.segment.length = 0.5,        # always draw the leader line
+  #                          # THIS is the part that avoids all points, not just labeled ones:
+  #                          max.time = 5,
+  #                          max.iter = 100000,
+  #                          fontface = "bold") +
+  # scale_color_manual(values = celltype_cols) +
+  scale_x_continuous(breaks = c(-.1, 0, .1)) +
+  labs(y = "Median averaged |SHAP| (1e-3)",
+       x = "Median rho between predictor in paraview and LGALS1+ MG") +
+  ggtitle("Paraview predictor directionality vs importance") +
+  theme_linedraw() + 
+  theme_als_project(title_size = 7) + 
+  theme(plot.title = element_text(margin = margin(b = 0.1, "cm")),
+        strip.text = element_text(margin = margin(1, 2, 1, 2)),
+        panel.spacing = unit(0.1, "lines"))
+save_figure(last_plot(),
+            filename = paste0("figures/supp7/misty_ligands_shap_regional_multivolcano.pdf"),
+            height = 2.3, width = 2.1)

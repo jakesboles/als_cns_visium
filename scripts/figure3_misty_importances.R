@@ -248,12 +248,13 @@ df %>%
   geom_col() + 
   facet_wrap(. ~ group,
              scales = "free",
-             nrow = 1) + 
+             nrow = 2) + 
   # scale_fill_manual(values = celltype_cols) +
   scale_y_discrete(limits = rev,
                    labels = \(x) str_split_i(x, "-", i = 3)) +
-  scale_x_continuous(expand = c(0, 0)) +
-  ggtitle("Regional predictive importance in the juxtaview neighborhood for LGALS1+ MG") +
+  scale_x_continuous(breaks = ~ unique(round(pretty(.))),
+                     expand = c(0, 0)) +  
+  ggtitle("Regional predictive importance in the paraview neighborhood for LGALS1+ MG") +
   labs(x = "Mean standardized importance") +
   theme_linedraw() + 
   theme_als_project(base_size = 6,
@@ -262,3 +263,6 @@ df %>%
         axis.title.y = element_blank(),
         strip.text = element_text(margin = margin(1, 2, 1, 2)),
         axis.ticks.y = element_blank())
+save_figure(last_plot(),
+            filename = paste0("figures/supp7/misty_ligands_importance_bars.pdf"),
+            height = 2.3, width = 2.1)
