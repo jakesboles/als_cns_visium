@@ -38,12 +38,7 @@ MODELS <- tribble(
                                     c(view = "comp", abbrev = "spot.comp"),
                                     c(view = "comp_juxta", abbrev = "juxta.comp"),
                                     c(view = "comp_para", abbrev = "para.comp"),
-                                    c(view = "lig_para", abbrev = "para.lig")),
-  "patho_struct_ligres", TRUE, list(c(view = "patho", abbrev = "intra"),
-                                    c(view = "comp", abbrev = "spot.comp"),
-                                    c(view = "comp_juxta", abbrev = "juxta.comp"),
-                                    c(view = "comp_para", abbrev = "para.comp"),
-                                    c(view = "lig_para_res", abbrev = "para.ligres"))
+                                    c(view = "lig_para", abbrev = "para.lig"))
 )
 
 # Section for this task -------------------------------------------------------

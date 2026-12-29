@@ -18,7 +18,7 @@ dir.create(plot_dir, showWarnings = F, recursive = T)
 
 ALS_GROUPS <- c("sALS", "C9orf72")
 CONTRAST_CUTOFF <- 1
-NESTED_MODELS <- c("patho_struct_path", "patho_struct_lig", "patho_struct_ligres")
+NESTED_MODELS <- c("patho_struct_path", "patho_struct_lig")
 
 combine_mode <- "combine" %in% commandArgs(trailingOnly = TRUE)
 

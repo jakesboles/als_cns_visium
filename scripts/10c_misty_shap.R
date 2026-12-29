@@ -31,14 +31,14 @@ MIN_TARGET_NONZERO <- 0.05
 SEED <- 42
 NUM_TREES <- 100
 SHAP_MODELS <- tribble(
-  ~model,                ~views,
-  "patho_struct",        list(c(view = "comp", abbrev = "spot.comp"),
-                              c(view = "comp_juxta", abbrev = "juxta.comp"),
-                              c(view = "comp_para", abbrev = "para.comp")),
-  "patho_struct_ligres", list(c(view = "comp", abbrev = "spot.comp"),
-                              c(view = "comp_juxta", abbrev = "juxta.comp"),
-                              c(view = "comp_para", abbrev = "para.comp"),
-                              c(view = "lig_para_res", abbrev = "para.ligres"))
+  ~model,              ~views,
+  "patho_struct",      list(c(view = "comp", abbrev = "spot.comp"),
+                            c(view = "comp_juxta", abbrev = "juxta.comp"),
+                            c(view = "comp_para", abbrev = "para.comp")),
+  "patho_struct_lig",  list(c(view = "comp", abbrev = "spot.comp"),
+                            c(view = "comp_juxta", abbrev = "juxta.comp"),
+                            c(view = "comp_para", abbrev = "para.comp"),
+                            c(view = "lig_para", abbrev = "para.lig"))
 )
 
 N_SHAP_SPOTS <- 1000   # spots per section x region on which SHAP is computed
@@ -46,7 +46,7 @@ N_DEPENDENCE <- 25     # top predictors per view whose per-spot SHAP values are 
 OVERWRITE <- FALSE
 
 view_labels <- c(spot.comp = "Cell types, same spot", juxta.comp = "Cell types, direct neighbors",
-                 para.comp = "Cell types, wider neighborhood", para.ligres = "Ligands, composition-adjusted")
+                 para.comp = "Cell types, wider neighborhood", para.lig = "Ligands, raw")
 
 sections <- read.csv(paste0(setup_dir, "sections.csv"))
 
