@@ -7,6 +7,7 @@ import os
 import sys
 import pickle
 import numpy as np
+np.random.seed(0)
 import scanpy as sc
 import anndata as ad
 import h5py

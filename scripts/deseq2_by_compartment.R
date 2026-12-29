@@ -11,6 +11,8 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
+SEED <- 256
+
 results_dir <- "results/deseq2_by_compartment/"
 dir.create(results_dir, showWarnings = F, recursive = T)
 
@@ -121,6 +123,7 @@ for (i in seq_len(nrow(compartments))){
 
     # resultsNames(dds)
 
+    set.seed(SEED)
     res <- results(dds,
                    contrast = c("group", "sALS", "Control"),
                    filterFun = ihw,
@@ -140,6 +143,7 @@ for (i in seq_len(nrow(compartments))){
     write.csv(res_shrunk,
               file = paste0(comp_results_dir, "sALS_vs_Control_lfc_shrunk.csv"))
 
+    set.seed(SEED)
     res <- results(dds,
                    contrast = c("group", "C9orf72", "Control"),
                    filterFun = ihw,

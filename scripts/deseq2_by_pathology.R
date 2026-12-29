@@ -9,6 +9,8 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
+SEED <- 256
+
 results_dir <- "results/deseq2_by_pathology/"
 dir.create(results_dir, showWarnings = F, recursive = T)
 
@@ -138,6 +140,7 @@ for (i in seq_len(nrow(guide))){
     
     # resultsNames(dds)
     
+    set.seed(SEED)
     res <- results(dds,
                    contrast = c("feature", T, F),
                    filterFun = ihw,

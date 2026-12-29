@@ -15,11 +15,15 @@ from cell2location.utils.filtering import filter_genes
 from cell2location.models import RegressionModel
 from matplotlib import rcParams
 from scvi import REGISTRY_KEYS
+import scvi
 
 sys.stdout.reconfigure(line_buffering=True)
 rcParams['pdf.fonttype'] = 42
 
 os.chdir("/projects/b1169/boles/als_cns_visium")
+
+SEED = 0
+scvi.settings.seed = SEED
 
 TISSUES = ["mcx", "sc"]
 
