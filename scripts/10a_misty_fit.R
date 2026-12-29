@@ -9,7 +9,7 @@ suppressMessages({
 setwd("/projects/b1169/boles/als_cns_visium")
 
 setup_dir <- "data/09_misty/09a_setup/"  # sections.csv (task_id -> section) lives here, shared with 09b/09c
-data_dir <- "data/10_misty/10c_fit/"
+data_dir <- "data/10_misty/10a_fit/"
 dir.create(paste0(data_dir, "manifest/"), showWarnings = F, recursive = T)
 dir.create(paste0(data_dir, "target_stats/"), showWarnings = F, recursive = T)
 

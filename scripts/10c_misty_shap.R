@@ -1,4 +1,4 @@
-# MISTy step 3 of 3 for pathology neighbors: SHAP values for one pathology target (ptdp or pga, command-line argument), from the same per-view random forests 10c fits, refit for that target only.
+# MISTy step 3 of 3 for pathology neighbors: SHAP values for one pathology target (ptdp or pga, command-line argument), from the same per-view random forests 10a fits, refit for that target only.
 # Array task i handles one section of 09a's sections.csv; run with the arguments "<target> summarize" afterwards to aggregate across donors and plot.
 
 suppressMessages({
@@ -10,21 +10,21 @@ suppressMessages({
 setwd("/projects/b1169/boles/als_cns_visium")
 
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args) < 1) stop("Usage: Rscript scripts/10e_misty_shap.R <ptdp|pga> [summarize]")
+if (length(args) < 1) stop("Usage: Rscript scripts/10c_misty_shap.R <ptdp|pga> [summarize]")
 TARGET <- args[1]
 if (!TARGET %in% c("ptdp", "pga")) stop("TARGET must be \"ptdp\" or \"pga\"")
 summarize_mode <- "summarize" %in% args
 
 setup_dir <- "data/09_misty/09a_setup/"
-fit_dir <- "data/10_misty/10c_fit/"
-data_dir <- paste0("data/10_misty/10e_shap/", TARGET, "/")
-results_dir <- paste0("results/10_misty/10e_shap/", TARGET, "/")
+fit_dir <- "data/10_misty/10a_fit/"
+data_dir <- paste0("data/10_misty/10c_shap/", TARGET, "/")
+results_dir <- paste0("results/10_misty/10c_shap/", TARGET, "/")
 dir.create(paste0(data_dir, "sections/"), showWarnings = F, recursive = T)
 dir.create(paste0(results_dir, "plots/"), showWarnings = F, recursive = T)
 
 # Parameters ------------------------------------------------------------------
 
-# Must match 10c_misty_fit.R's settings and these models' rows of its MODELS table
+# Must match 10a_misty_fit.R's settings and these models' rows of its MODELS table
 REGIONS <- c("GM")
 MIN_TARGET_SPOTS <- 100
 MIN_TARGET_NONZERO <- 0.05
@@ -62,8 +62,8 @@ if (summarize_mode) {
 
   write.csv(by_section, paste0(results_dir, "shap_by_section.csv"), row.names = F)
   write.csv(checks, paste0(results_dir, "refit_check.csv"), row.names = F)
-  message("Refit vs 10c importances: ", sum(checks$identical, na.rm = T), " of ", sum(!is.na(checks$identical)),
-          " view fits identical; ", sum(is.na(checks$identical)), " without a 10c file to compare")
+  message("Refit vs 10a importances: ", sum(checks$identical, na.rm = T), " of ", sum(!is.na(checks$identical)),
+          " view fits identical; ", sum(is.na(checks$identical)), " without a 10a file to compare")
 
   shap_sum <- by_section %>%
     group_by(tissue, model, region, view, Predictor) %>%
@@ -158,7 +158,7 @@ for (m in seq_len(nrow(SHAP_MODELS))) {
     rows <- which(sec$region == region)
     y <- y_all[rows]
     if (length(rows) < MIN_TARGET_SPOTS || var(y) == 0 || mean(y != 0) < MIN_TARGET_NONZERO) {
-      message("  ", model, " / ", region, ": target fails 10c's spot/variance/nonzero filters -- skipped")
+      message("  ", model, " / ", region, ": target fails 10a's spot/variance/nonzero filters -- skipped")
       next
     }
     set.seed(SEED)
@@ -168,14 +168,14 @@ for (m in seq_len(nrow(SHAP_MODELS))) {
       view <- unname(v["view"]); abbrev <- unname(v["abbrev"])
       message("  ", model, " / ", region, " / ", abbrev)
 
-      # Same data, column order, constant-column drop and ranger call as mistyR's random_forest_model() in 10c
+      # Same data, column order, constant-column drop and ranger call as mistyR's random_forest_model() in 10a
       X <- sec$views[[view]][rows, , drop = F]
       X <- X[, map_lgl(X, ~ var(.x) > 0), drop = F]
       dat <- X %>% mutate(!!TARGET := y)
       fit <- ranger(formula = as.formula(paste0(TARGET, " ~ .")), data = dat, num.trees = NUM_TREES,
                     importance = "impurity", mtry = NULL, verbose = FALSE, num.threads = 1, seed = SEED)
 
-      # Refit check against the importances 10c saved for this view
+      # Refit check against the importances 10a saved for this view
       imp_file <- paste0(fit_dir, sec$tissue, "/", model, "/", region, "/", sec$code, "/importances_", TARGET, "_", abbrev, ".txt")
       chk <- tibble(tissue = sec$tissue, code = sec$code, model = model, region = region, view = abbrev,
                     identical = NA, max_abs_diff = NA_real_, oob_r2 = fit$r.squared)

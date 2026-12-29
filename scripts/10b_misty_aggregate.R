@@ -1,4 +1,4 @@
-# MISTy step 2 of 3 for pathology neighbors: collects 10c's per-section fits into long tables carrying donor/group, for follow-up statistics and figures. No new model is fit and no group test is run here.
+# MISTy step 2 of 3 for pathology neighbors: collects 10a's per-section fits into long tables carrying donor/group, for follow-up statistics and figures. No new model is fit and no group test is run here.
 # Array task i handles one tissue x model x region combo; run with the argument "combine" afterwards to stack every combo's tables.
 
 suppressMessages({
@@ -9,9 +9,9 @@ suppressMessages({
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
-fit_dir <- "data/10_misty/10c_fit/"
-data_dir <- "data/10_misty/10d_aggregate/"
-results_dir <- "results/10_misty/10d_aggregate/"
+fit_dir <- "data/10_misty/10a_fit/"
+data_dir <- "data/10_misty/10b_aggregate/"
+results_dir <- "results/10_misty/10b_aggregate/"
 plot_dir <- paste0(results_dir, "plots/")
 dir.create(paste0(data_dir, "combos/"), showWarnings = F, recursive = T)
 dir.create(plot_dir, showWarnings = F, recursive = T)
@@ -22,7 +22,7 @@ NESTED_MODELS <- c("patho_struct_path", "patho_struct_lig", "patho_struct_ligres
 
 combine_mode <- "combine" %in% commandArgs(trailingOnly = TRUE)
 
-# Bookkeeping from 10c ---------------------------------------------------------
+# Bookkeeping from 10a ---------------------------------------------------------
 
 manifest <- list.files(paste0(fit_dir, "manifest/"), pattern = "\\.csv$", full.names = T) %>%
   map(read.csv) %>%
