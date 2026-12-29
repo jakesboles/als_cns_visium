@@ -93,7 +93,7 @@ df <- importances %>%
   mutate(predictor = str_replace_all(predictor, "_", " ") %>% 
            str_replace_all(labs))
 
-# Bar charts of MistyR importances
+# Bar charts of MistyR importances ----
 df %>% 
   filter(Target == "Microglia4") %>% 
   mutate(group = paste0(tissue, "-", region)) %>%
@@ -131,7 +131,7 @@ save_figure(last_plot(),
             filename = paste0(plots_dir, "misty_importance_bars.pdf"),
             height = 1.4, width = 4)
 
-# XY plot of importances in each region
+# XY plot of importances in each region ----
 xy_plot_df <- df %>% 
   filter(Target == "Microglia4") %>% 
   dplyr::select(c(tissue, region, predictor, Importance)) %>% 
@@ -176,7 +176,7 @@ save_figure(last_plot(),
             filename = paste0(plots_dir, "misty_importance_corr.pdf"),
             height = 1.6, width = 3)
 
-# heatmap of importances split by tissue/region
+# heatmap of importances split by tissue/region ----
 
 lims <- range(df$Importance[df$Target == "Microglia4"], na.rm = TRUE)   # e.g. c(-1, 5)
 
@@ -221,3 +221,44 @@ df %>%
 save_figure(last_plot(),
             filename = paste0(plots_dir, "misty_importance_heatmap_juxtaview.pdf"),
             height = 1.3, width = 3.75)  
+
+# Plot of ligands on remaining variance  ----------------------------------
+
+df <- importances %>% 
+  filter(model == "struct_ligres" & 
+           str_detect(Predictor, "lx_") & 
+           region != "all" & 
+           Target == "Microglia4") %>%
+  mutate(predictor = str_remove_all(Predictor, "lx_"))
+
+df %>% 
+  mutate(group = paste0(tissue, "-", region)) %>%
+  mutate(group2 = paste0(group, "-", predictor)) %>%
+  slice_max(order_by = Importance,
+            n = 10,
+            by = group) %>%
+  filter(Importance > 0) %>%
+  arrange(desc(Importance)) %>% 
+  mutate(group2 = fct_inorder(group2),
+         group = factor(group,
+                        levels = c("mcx-GM", "mcx-WM", "sc-GM", "sc-WM"),
+                        labels = c("MCX GM", "MCX WM", "SC GM", "SC WM"))) %>% 
+  ggplot(aes(x = Importance,
+             y = group2)) + 
+  geom_col() + 
+  facet_wrap(. ~ group,
+             scales = "free",
+             nrow = 1) + 
+  # scale_fill_manual(values = celltype_cols) +
+  scale_y_discrete(limits = rev,
+                   labels = \(x) str_split_i(x, "-", i = 3)) +
+  scale_x_continuous(expand = c(0, 0)) +
+  ggtitle("Regional predictive importance in the juxtaview neighborhood for LGALS1+ MG") +
+  labs(x = "Mean standardized importance") +
+  theme_linedraw() + 
+  theme_als_project(base_size = 6,
+                    title_size = 7) + 
+  theme(plot.title = element_text(margin = margin(b = 1)),
+        axis.title.y = element_blank(),
+        strip.text = element_text(margin = margin(1, 2, 1, 2)),
+        axis.ticks.y = element_blank())
