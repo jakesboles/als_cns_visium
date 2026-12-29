@@ -7,6 +7,8 @@ library(clusterProfiler)
 
 setwd("/projects/b1169/boles/als_cns_visium")
 
+SEED <- 256
+
 results_dir <- "results/deseq2_by_compartment/"
 
 # Load GSEA pathways ------------------------------------------------------
@@ -58,9 +60,11 @@ for (j in dirs) {
   
   suppressMessages({
     
+    set.seed(SEED)
     sals_res <- GSEA(sals_rank,
                      TERM2GENE = t2g)
     
+    set.seed(SEED)
     c9_res <- GSEA(c9_rank,
                    TERM2GENE = t2g)
     

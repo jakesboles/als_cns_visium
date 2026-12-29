@@ -12,10 +12,14 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import cell2location
 from scvi import REGISTRY_KEYS
+import scvi
 
 sys.stdout.reconfigure(line_buffering=True)
 
 os.chdir("/projects/b1169/boles/als_cns_visium")
+
+SEED = 0
+scvi.settings.seed = SEED
 
 TISSUES = ["mcx", "sc"]
 
