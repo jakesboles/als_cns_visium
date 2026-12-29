@@ -47,6 +47,24 @@ view_labels <- c(juxta.comp = "Cell types, direct neighbors", para.comp = "Cell 
 
 sections <- read.csv(paste0(setup_dir, "sections.csv"))
 
+# Out-of-bag fit of a continuous target: R^2 and Spearman rho of prediction vs observed
+oob_r2 <- function(pred, y) 1 - sum((y - pred)^2) / sum((y - mean(y))^2)
+oob_rho <- function(pred, y) if (sd(pred) == 0) NA_real_ else cor(pred, y, method = "spearman")
+
+# Cross-validated linear combination of the views' out-of-bag predictions
+cv_combined <- function(P, y, folds = 10, seed = SEED) {
+  set.seed(seed)
+  f <- sample(rep_len(seq_len(folds), length(y)))
+  out <- numeric(length(y))
+  for (k in seq_len(folds)) {
+    tr <- f != k
+    b <- lm.fit(cbind(1, P[tr, , drop = F]), y[tr])$coefficients
+    b[is.na(b)] <- 0
+    out[!tr] <- cbind(1, P[!tr, , drop = F]) %*% b
+  }
+  out
+}
+
 # Summarize mode: aggregate across donors, plot ------------------------------
 
 if (summarize_mode) {
@@ -56,11 +74,35 @@ if (summarize_mode) {
   by_section <- map_dfr(secs, "summary")
   dependence <- map_dfr(secs, "dependence")
   checks <- map_dfr(secs, "checks")
+  performance <- map_dfr(secs, "performance")
 
   write.csv(by_section, paste0(results_dir, "shap_by_section.csv"), row.names = F)
   write.csv(checks, paste0(results_dir, "refit_check.csv"), row.names = F)
   message("Refit vs 09c importances: ", sum(checks$identical, na.rm = T), " of ", sum(!is.na(checks$identical)),
           " view fits identical; ", sum(is.na(checks$identical)), " without a 09c file to compare")
+
+  write.csv(performance, paste0(results_dir, "oob_fit_by_section.csv"), row.names = F)
+  perf_sum <- performance %>%
+    group_by(tissue, model, region, view) %>%
+    summarize(n_sections = n(), median_oob_r2 = median(oob_r2, na.rm = T),
+              median_oob_rho = median(oob_rho, na.rm = T),
+              min_oob_rho = min(oob_rho, na.rm = T), max_oob_rho = max(oob_rho, na.rm = T), .groups = "drop")
+  write.csv(perf_sum, paste0(results_dir, "oob_fit_summary.csv"), row.names = F)
+  print(perf_sum, n = Inf)
+
+  p <- performance %>%
+    mutate(view = factor(view, levels = c(names(view_labels), "combined"))) %>%
+    pivot_longer(c(oob_rho, oob_r2), names_to = "metric", values_to = "value") %>%
+    mutate(metric = recode(metric, oob_rho = "Spearman rho, predicted vs observed", oob_r2 = "R\u00b2")) %>%
+    ggplot(aes(view, value)) +
+    geom_hline(yintercept = 0, linetype = "dashed", colour = "grey60") +
+    geom_point(aes(colour = group), position = position_jitter(width = .15, seed = SEED), size = 1) +
+    stat_summary(fun = median, geom = "crossbar", width = .5, linewidth = .3) +
+    facet_grid(metric ~ tissue + model + region, scales = "free", space = "free_x") +
+    labs(x = NULL, y = paste0("Out-of-bag fit (", TARGET, ")"), colour = NULL,
+         title = paste0(TARGET, ": out-of-bag prediction by view")) +
+    theme_classic(base_size = 8) + theme(axis.text.x = element_text(angle = 40, hjust = 1))
+  ggsave(paste0(results_dir, "plots/oob_fit_by_view.png"), p, width = 12, height = 5.5, dpi = 300)
 
   shap_sum <- by_section %>%
     group_by(tissue, model, region, view, Predictor) %>%
@@ -131,7 +173,7 @@ if (task_id > nrow(sections)) {
 section <- sections[task_id, ]
 out_file <- paste0(data_dir, "sections/", section$tissue, "_", section$code, ".rds")
 message("Task ", task_id, ": ", section$tissue, " ", section$code, " -- target ", TARGET)
-if (file.exists(out_file) && !OVERWRITE) {
+if (file.exists(out_file) && !OVERWRITE && "performance" %in% names(readRDS(out_file))) {
   message("Already done (", out_file, ") -- set OVERWRITE <- TRUE to redo")
   quit(save = "no", status = 0)
 }
@@ -147,6 +189,7 @@ y_all <- sec$views$comp[[TARGET]]
 summary_out <- list()
 dependence_out <- list()
 checks_out <- list()
+perf_out <- list()
 
 for (m in seq_len(nrow(SHAP_MODELS))) {
   model <- SHAP_MODELS$model[m]
@@ -160,6 +203,7 @@ for (m in seq_len(nrow(SHAP_MODELS))) {
     }
     set.seed(SEED)
     shap_rows <- sort(sample(length(rows), min(N_SHAP_SPOTS, length(rows))))
+    oob <- list()
 
     for (v in SHAP_MODELS$views[[m]]) {
       view <- unname(v["view"]); abbrev <- unname(v["abbrev"])
@@ -175,7 +219,9 @@ for (m in seq_len(nrow(SHAP_MODELS))) {
       # Refit check against the importances 09c saved for this view
       imp_file <- paste0(fit_dir, sec$tissue, "/", model, "/", region, "/", sec$code, "/importances_", TARGET, "_", abbrev, ".txt")
       chk <- tibble(tissue = sec$tissue, code = sec$code, model = model, region = region, view = abbrev,
-                    identical = NA, max_abs_diff = NA_real_, oob_r2 = fit$r.squared)
+                    identical = NA, max_abs_diff = NA_real_, oob_r2 = fit$r.squared,
+                    oob_rho = oob_rho(fit$predictions, y))
+      oob[[abbrev]] <- fit$predictions
       if (file.exists(imp_file)) {
         saved <- read_csv(imp_file, show_col_types = F)
         both <- inner_join(saved, enframe(fit$variable.importance, "target", "refit"), by = "target")
@@ -204,9 +250,20 @@ for (m in seq_len(nrow(SHAP_MODELS))) {
                model = model, region = region, view = abbrev, Predictor = p, value = Xs[[p]], shap = S[[p]])
       })
     }
+
+    # Out-of-bag fit per view and for the views combined (10-fold CV linear model on their OOB predictions)
+    P <- do.call(cbind, oob)
+    comb <- cv_combined(P, y)
+    perf_out[[paste(model, region)]] <- tibble(
+      tissue = sec$tissue, code = sec$code, sample = sec$sample, group = sec$group,
+      model = model, region = region, view = c(names(oob), "combined"), n_target_spots = length(rows),
+      oob_r2 = c(map_dbl(oob, ~ oob_r2(.x, y)), oob_r2(comb, y)),
+      oob_rho = c(map_dbl(oob, ~ oob_rho(.x, y)), oob_rho(comb, y))
+    )
   }
 }
 
-saveRDS(list(summary = bind_rows(summary_out), dependence = bind_rows(dependence_out), checks = bind_rows(checks_out)),
+saveRDS(list(summary = bind_rows(summary_out), dependence = bind_rows(dependence_out), checks = bind_rows(checks_out),
+             performance = bind_rows(perf_out)),
         file = out_file)
 message("Done")
