@@ -12,7 +12,7 @@ setwd("/projects/b1169/boles/als_cns_visium")
 results_dir <- "results/wgcna_consensus/"
 data_dir <- "data/wgcna_consensus/"
 
-filter <- "_2pct" # change to _2pct if wanting to use data from the WGCNA using genes expressed in >2% of spots rather than default 5%
+filter <- "" # change to _2pct if wanting to use data from the WGCNA using genes expressed in >2% of spots rather than default 5%
 
 scores <- read.csv(paste0(results_dir, "module_scores_ucell", filter, ".csv"))
 
