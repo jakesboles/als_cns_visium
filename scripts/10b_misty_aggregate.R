@@ -16,7 +16,6 @@ plot_dir <- paste0(results_dir, "plots/")
 dir.create(paste0(data_dir, "combos/"), showWarnings = F, recursive = T)
 dir.create(plot_dir, showWarnings = F, recursive = T)
 
-ALS_GROUPS <- c("sALS", "C9orf72")
 CONTRAST_CUTOFF <- 1
 NESTED_MODELS <- c("patho_struct_path", "patho_struct_lig")
 
@@ -199,21 +198,21 @@ save_plot_pages(paste0(stub, "_multi_R2"), plot_improvement_stats(res, "multi.R2
 save_plot_pages(paste0(stub, "_gain_R2"), plot_improvement_stats(res, "gain.R2"))
 save_plot_pages(paste0(stub, "_view_contributions"), plot_view_contributions(res))
 
-# Control vs. ALS aggregation and contrasts in both directions (needs >= 1 section in each; ptdp models in particular should have ~0 Control sections, since Controls have no pTDP+ spots and get filtered out upstream)
-ctrl <- these %>% filter(group == "Control")
-als <- these %>% filter(group %in% ALS_GROUPS)
-if (nrow(ctrl) > 0 && nrow(als) > 0) {
-  res_ctrl <- subset_results(res, ctrl$folder_abs)
-  res_als <- subset_results(res, als$folder_abs)
+# sALS vs. C9orf72 aggregation and contrasts in both directions (needs >= 1 section in each; Controls are dropped upstream for ptdp -- Controls have no pTDP+ spots -- so a Control-vs-ALS contrast would always be empty on the Control side; compare the two ALS subtypes instead)
+sals <- these %>% filter(group == "sALS")
+c9 <- these %>% filter(group == "C9orf72")
+if (nrow(sals) > 0 && nrow(c9) > 0) {
+  res_sals <- subset_results(res, sals$folder_abs)
+  res_c9 <- subset_results(res, c9$folder_abs)
   bind_rows(
-    tag(res_ctrl$importances.aggregated) %>% mutate(group_set = "Control", n_sections = nrow(ctrl)),
-    tag(res_als$importances.aggregated) %>% mutate(group_set = "ALS", n_sections = nrow(als))
+    tag(res_sals$importances.aggregated) %>% mutate(group_set = "sALS", n_sections = nrow(sals)),
+    tag(res_c9$importances.aggregated) %>% mutate(group_set = "C9orf72", n_sections = nrow(c9))
   ) %>%
     write.csv(paste0(combo_dir, "importances_aggregated_by_group.csv"), row.names = F)
-  contrast_plots(res_ctrl, res_als, paste0(stub, "_contrast_Control_to_ALS"))
-  contrast_plots(res_als, res_ctrl, paste0(stub, "_contrast_ALS_to_Control"))
+  contrast_plots(res_sals, res_c9, paste0(stub, "_contrast_sALS_to_C9orf72"))
+  contrast_plots(res_c9, res_sals, paste0(stub, "_contrast_C9orf72_to_sALS"))
 } else {
-  message("  Control or ALS sections missing -- no group contrast")
+  message("  sALS or C9orf72 sections missing -- no group contrast")
 }
 
 message("Done")

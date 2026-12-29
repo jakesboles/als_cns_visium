@@ -123,7 +123,12 @@ for (m in seq_len(nrow(MODELS))) {
                group = sec$group, model = model, region = region, .before = 1)
 
       keep_targets <- ts$target[ts$kept]
-      if (length(keep_targets) == 0) stop("no target passes the variance/nonzero filter")
+      if (length(keep_targets) == 0) {
+        stop(structure(
+          class = c("sparse_target", "error", "condition"),
+          list(message = "no target passes the variance/nonzero filter (ptdp/pga all-zero in this section x region)", call = NULL)
+        ))
+      }
 
       # Assembles the whole-section views, then subsets rows to the target domain.
       intra <- sec$views[[unname(view_spec[[1]]["view"])]][, keep_targets, drop = F]
@@ -154,6 +159,10 @@ for (m in seq_len(nrow(MODELS))) {
       row_out$predictors <- paste0(names(n_pred), "=", n_pred, collapse = ";")
       row_out$status <- "ok"
 
+    }, sparse_target = function(e) {
+      row_out$status <<- "skipped"
+      row_out$message <<- conditionMessage(e)
+      message(paste0("    skipped: ", conditionMessage(e)))
     }, error = function(e) {
       row_out$status <<- "failed"
       row_out$message <<- conditionMessage(e)
