@@ -17,7 +17,7 @@ dir.create(paste0(data_dir, "target_stats/"), showWarnings = F, recursive = T)
 
 REGIONS <- c("GM")  # pTDP/pGA Halo annotation is GM-focused; matches deseq2_by_pathology.R/c2l_by_pathology.R
 MIN_TARGET_SPOTS <- 100     # skip a section x region with fewer target spots
-MIN_TARGET_NONZERO <- 0.05  # drop targets nonzero in fewer than this fraction of target spots (auto-excludes Control donors for ptdp and non-mcx/non-C9orf72 sections for pga, since those are all-zero)
+MIN_TARGET_NONZERO <- 0.01  # drop targets nonzero in fewer than this fraction of target spots (auto-excludes Control donors for ptdp and non-mcx/non-C9orf72 sections for pga, since those are all-zero)
 SEED <- 42
 NUM_TREES <- 100  # ranger default in mistyR
 
