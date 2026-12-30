@@ -161,7 +161,7 @@ sc_samples <- s@meta.data %>%
   filter(tissue == "sc") %>% 
   pull(code) %>% 
   unique()
-sc_n <- length(sc_samples) 4
+sc_n <- length(sc_samples)
 
 br_p <- SpatialDimPlot(s,
                images = str_replace_all(br_samples, "-", "."),
@@ -194,7 +194,6 @@ ggsave(filename = paste0(plots_dir, "c2l_sc_big.png"),
        sc_p,
        units = "in", dpi = 600,
        height = 15, width = 20)
-
 
 SpatialDimPlot(s,
                images = c("JSB146.1", "JSB164.4"),
