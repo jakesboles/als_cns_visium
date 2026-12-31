@@ -1,5 +1,5 @@
 # Collects 10d's windowed per-section fits into long tables carrying donor/group (the 10b equivalent for 10d). No new model is fit and no group test is run here.
-# Array task i handles one tissue x model x region x target combo; run with the argument "combine" afterwards to stack every combo's tables.
+# Array task i handles one tissue x model x region x target x window combo; run with the argument "combine" afterwards to stack every combo's tables.
 
 suppressMessages({
   library(tidyverse)
@@ -17,7 +17,7 @@ dir.create(paste0(data_dir, "combos/"), showWarnings = F, recursive = T)
 dir.create(plot_dir, showWarnings = F, recursive = T)
 
 CONTRAST_CUTOFF <- 1
-NESTED_MODELS <- c("patho_struct_path", "patho_struct_lig")
+NESTED_MODELS <- c("patho_struct_path", "patho_struct_lig", "patho_struct_ligres")
 
 combine_mode <- "combine" %in% commandArgs(trailingOnly = TRUE)
 
@@ -32,9 +32,9 @@ ok <- manifest %>%
   mutate(folder_abs = R.utils::getAbsolutePath(folder) %>% str_remove("/$"))
 
 combos <- ok %>%
-  distinct(tissue, model, region, target) %>%
-  arrange(tissue, model, region, target) %>%
-  mutate(task_id = row_number(), key = paste(tissue, model, region, target, sep = "_"))
+  distinct(tissue, model, region, target, window) %>%
+  arrange(tissue, model, region, target, window) %>%
+  mutate(task_id = row_number(), key = paste(tissue, model, region, target, window, sep = "_"))
 
 # Combine mode: stack every combo's tables ------------------------------------
 
@@ -69,7 +69,7 @@ if (combine_mode) {
   if (nrow(improvements) > 0) {
     r2 <- improvements %>%
       filter(measure == "multi.R2", model %in% c("patho_struct", NESTED_MODELS)) %>%
-      dplyr::select(tissue, code, sample, group, region, target, model, value) %>%
+      dplyr::select(tissue, code, sample, group, region, target, window, model, value) %>%
       pivot_wider(names_from = model, values_from = value)
 
     delta <- list()
@@ -77,7 +77,7 @@ if (combine_mode) {
       if (all(c("patho_struct", nested) %in% colnames(r2))) {
         delta[[nested]] <- r2 %>%
           filter(!is.na(patho_struct), !is.na(.data[[nested]])) %>%
-          transmute(tissue, code, sample, group, region, target,
+          transmute(tissue, code, sample, group, region, target, window,
                     nested_model = nested,
                     multi_R2_struct = patho_struct,
                     multi_R2_nested = .data[[nested]],
@@ -85,6 +85,31 @@ if (combine_mode) {
       }
     }
     write.csv(bind_rows(delta), file = paste0(results_dir, "delta_r2_nested.csv"), row.names = F)
+  }
+
+  # Out-of-bag AUC from 10d, per section and summarized
+  auc_tab <- list.files(paste0(fit_dir, "auc/"), pattern = "\\.csv$", full.names = T) %>%
+    map(~ read_csv(.x, show_col_types = F)) %>%
+    bind_rows()
+  if (nrow(auc_tab) > 0) {
+    write.csv(auc_tab, paste0(results_dir, "auc_by_section.csv"), row.names = F)
+    auc_sum <- auc_tab %>%
+      group_by(tissue, model, region, target, window, view) %>%
+      summarize(n_sections = n(), median_auc = median(oob_auc, na.rm = T),
+                min_auc = min(oob_auc, na.rm = T), max_auc = max(oob_auc, na.rm = T),
+                frac_above_0.5 = mean(oob_auc > 0.5, na.rm = T), .groups = "drop")
+    write.csv(auc_sum, paste0(results_dir, "auc_summary.csv"), row.names = F)
+    view_levels <- c("spot.comp", "juxta.comp", "para.comp", "juxta.path", "para.path", "para.lig", "para.ligres", "combined")
+    p <- auc_tab %>%
+      mutate(view = factor(view, levels = view_levels), panel = paste(tissue, target)) %>%
+      ggplot(aes(view, oob_auc, colour = window)) +
+      geom_hline(yintercept = 0.5, linetype = "dashed", colour = "grey60") +
+      geom_point(position = position_jitterdodge(jitter.width = .1, dodge.width = .6, seed = 42), size = .8, alpha = .7) +
+      stat_summary(fun = median, geom = "crossbar", width = .5, linewidth = .3, position = position_dodge(width = .6)) +
+      facet_grid(panel ~ model, scales = "free_x", space = "free_x") +
+      labs(x = NULL, y = "Out-of-bag AUC", colour = "Negative window") +
+      theme_classic(base_size = 8) + theme(axis.text.x = element_text(angle = 30, hjust = 1), legend.position = "bottom")
+    ggsave(paste0(plot_dir, "auc_by_view.png"), p, width = 11, height = 7, dpi = 300)
   }
 
   message("Done")
@@ -104,6 +129,7 @@ tissue <- combos$tissue[task_id]
 model <- combos$model[task_id]
 region <- combos$region[task_id]
 target <- combos$target[task_id]
+win <- combos$window[task_id]
 key <- combos$key[task_id]
 combo_dir <- paste0(data_dir, "combos/", key, "/")
 dir.create(combo_dir, showWarnings = F, recursive = T)
@@ -112,7 +138,7 @@ message(paste0("=== ", key, " ==="))
 n_workers <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", unset = "1"))
 plan(multicore, workers = n_workers)
 
-these <- ok %>% filter(tissue == !!tissue, model == !!model, region == !!region, target == !!target)
+these <- ok %>% filter(tissue == !!tissue, model == !!model, region == !!region, target == !!target, window == !!win)
 message(paste0("  ", nrow(these), " sections"))
 
 # Maps collect_results()'s absolute folder path back to the section's identity.
@@ -126,10 +152,10 @@ label_sections <- function(df) {
     left_join(section_key, by = "folder_abs") %>%
     dplyr::select(-folder_abs) %>%
     relocate(tissue, code, sample, group) %>%
-    mutate(model = model, region = region, .after = group)
+    mutate(model = model, region = region, window = win, .after = group)
 }
 
-tag <- function(df) df %>% mutate(tissue = tissue, model = model, region = region, .before = 1)
+tag <- function(df) df %>% mutate(tissue = tissue, model = model, region = region, window = win, .before = 1)
 
 save_plot_pages <- function(file_stub, expr, width = 8, height = 6) {
   png(paste0(file_stub, "_%02d.png"), units = "in", res = 300, width = width, height = height)
