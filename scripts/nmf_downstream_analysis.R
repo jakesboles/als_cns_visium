@@ -39,7 +39,9 @@ for (tissue in names(TISSUE_CONFIG)) {
   message(paste0("  ", nrow(full), " of ", nrow(meta), " ", combo,
                  " spots matched to factor loadings"))
 
+  message(paste0("  spots by region: ", paste(names(table(full$region)), table(full$region), sep = "=", collapse = ", ")))
   full <- full %>%
+    filter(region %in% c("GM", "WM")) %>%
     mutate(group = factor(group, levels = c("Control", "sALS", "C9orf72")),
            region = factor(region, levels = sort(unique(region))))
 

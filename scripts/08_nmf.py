@@ -59,7 +59,7 @@ class _ArchetypalAnalysisCompat(_ArchetypalAnalysis):
 # Which 07a/07b label-set combo to read cell-type abundances from
 LABEL_SET = "microglia_subtypes"
 
-# (tissue, region) combos -- "whole" means GM+WM pooled, not split by compartment
+# (tissue, region) combos -- "whole" means every annotated region of the tissue (GM, WM, meninges, nerve bundle)
 COMBOS = [
     ("mcx", "whole"), ("sc", "whole"),
 ]
@@ -95,7 +95,7 @@ os.makedirs(results_folder, exist_ok=True)
 adata_vis = sc.read_h5ad(f"{input_dir}{tissue}_{LABEL_SET}_adata_vis_after.h5ad")
 
 if region == "whole":
-    adata_vis = adata_vis[adata_vis.obs['region'].isin(["GM", "WM"])].copy()
+    adata_vis = adata_vis.copy()
 else:
     adata_vis = adata_vis[adata_vis.obs['region'] == region].copy()
 
