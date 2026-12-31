@@ -4,6 +4,7 @@ suppressMessages({
   library(patchwork)
   library(hdWGCNA)
   library(Seurat)
+  library(emmeans)
 })
 
 setwd("/projects/b1169/boles/als_cns_visium")
@@ -11,7 +12,7 @@ setwd("/projects/b1169/boles/als_cns_visium")
 source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 
 data_dir <- "data/wgcna_consensus/"
-plots_dir <- "figures/supp5/"
+plots_dir <- "figures/supp6/"
 dir.create(plots_dir, recursive = T, showWarnings = F)
 
 wgcna_name <- "wgcna_consensus"

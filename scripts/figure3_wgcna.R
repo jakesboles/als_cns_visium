@@ -15,10 +15,10 @@ source("../als_cns_scrnaseq/r_scripts/plot_theme.R")
 
 in_dir <- paste0("results/wgcna_consensus/")
 
-plots_dir <- "figures/supp5/"
+plots_dir <- "figures/supp6/"
 
-mois <- c("brown", "green", "yellow")
-moi_names <- c("ALS module 1", "ALS module 2", "ALS module 3")
+mois <- c("brown", "green", "yellow", "blue")
+moi_names <- c("ALS module 1", "ALS module 2", "ALS module 3", "ALS module 4")
 # moi_colors <- c("#3B3B98", "#8C510A")
 moi_colors <- mois
 
@@ -188,7 +188,7 @@ for (i in seq_along(mois)){
 
 # ORA results -------------------------------------------------------------
 
-wrap_n <- c(20, 22, 23)
+wrap_n <- c(20, 22, 23, 33)
 
 for (i in seq_along(mois)){
   

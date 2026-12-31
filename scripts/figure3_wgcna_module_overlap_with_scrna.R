@@ -13,6 +13,7 @@ st_modules <- read.csv("results/wgcna_consensus/modules.csv") %>%
   mutate(module = case_when(module == "brown" ~ "Spatial module 1",
                             module == "green" ~ "Spatial module 2",
                             module == "yellow" ~ "Spatial module 3",
+                            module == "blue" ~ "Spatial module 4",
                             .default = module))
 
 scrna_modules <- read.csv("../als_cns_scrnaseq/results/wgcna_consensus/Microglia/modules.csv") %>%
