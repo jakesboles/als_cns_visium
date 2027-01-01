@@ -244,26 +244,26 @@ ptdp_stats <- stats_df %>% filter(feature == "ptdp")
 n_ptdp_cells <- length(unique(ptdp_stats$cell))
 
 p_ptdp <- ptdp_stats %>%
-  ggplot(aes(x = group,
+  ggplot(aes(x = ptdp,
              y = emmean)) +
   geom_crossbar(aes(ymin = lower.CL,
                     ymax = upper.CL,
-                    fill = ptdp),
+                    fill = group),
                 position = position_dodge(width = 1)) +
   geom_text(aes(label = .group,
                 y = (upper.CL + emmean) / 2,
-                group = ptdp),
+                group = group),
             position = position_dodge(width = 1)) +
-  scale_fill_manual(breaks = c("FALSE", "TRUE"),
-                    values = c("grey70", "firebrick1"),
-                    labels = c("pTDP-", "pTDP+")) +
+  scale_x_discrete(breaks = c("FALSE", "TRUE"),
+                   labels = c("pTDP-", "pTDP+")) +
+  scale_fill_manual(breaks = c("sALS", "C9orf72"),
+                    values = c("magenta1", "chartreuse1")) +
   facet_grid(tissue ~ cell,
              scales = "free_y") +
   labs(y = "EMM (log1p q05 abundance)", fill = NULL) +
   theme_bw() +
   theme(axis.title.x = element_blank(),
         axis.text = element_text(color = "black"),
-        axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
         legend.position = "bottom",
         strip.text = element_text(color = "white", face = "bold"),
         strip.background = element_rect(fill = "black"))
@@ -273,7 +273,12 @@ ggsave(p_ptdp,
        height = 6,
        width = n_ptdp_cells * 1.2)
 
-pga_stats <- stats_df %>% filter(feature == "pga")
+pga_stats <- stats_df %>%
+  filter(feature == "pga") %>%
+  # The pga model is single-group (C9orf72) by construction and never fits `group` as a
+  # term, so it has no real group column to color by; backfilled only so the legend/palette
+  # matches the ptdp plot -- every bar below renders as this one color.
+  mutate(group = "C9orf72")
 n_pga_cells <- length(unique(pga_stats$cell))
 
 p_pga <- pga_stats %>%
@@ -281,12 +286,16 @@ p_pga <- pga_stats %>%
              y = emmean)) +
   geom_crossbar(aes(ymin = lower.CL,
                     ymax = upper.CL,
-                    fill = pga)) +
+                    fill = group),
+                position = position_dodge(width = 1)) +
   geom_text(aes(label = .group,
-                y = (upper.CL + emmean) / 2)) +
-  scale_fill_manual(breaks = c("FALSE", "TRUE"),
-                    values = c("grey70", "darkorange1"),
-                    labels = c("pGA-", "pGA+")) +
+                y = (upper.CL + emmean) / 2,
+                group = group),
+            position = position_dodge(width = 1)) +
+  scale_x_discrete(breaks = c("FALSE", "TRUE"),
+                   labels = c("pGA-", "pGA+")) +
+  scale_fill_manual(breaks = c("sALS", "C9orf72"),
+                    values = c("magenta1", "chartreuse1")) +
   facet_wrap(. ~ cell,
              scales = "free_y",
              nrow = 1) +
