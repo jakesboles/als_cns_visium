@@ -88,7 +88,7 @@ celltype_cols <- c(
 df <- importances %>% 
   filter(model == "struct" & 
            region != "all" & 
-           view == "juxta.comp") %>% 
+           view == "para.comp") %>% 
   mutate(predictor = str_remove_all(Predictor, "cp_|cj_")) %>%
   mutate(predictor = str_replace_all(predictor, "_", " ") %>% 
            str_replace_all(labs))
@@ -118,7 +118,7 @@ df %>%
   scale_y_discrete(limits = rev,
                    labels = \(x) str_split_i(x, "-", i = 3)) +
   scale_x_continuous(expand = c(0, 0)) +
-  ggtitle("Regional predictive importance in the juxtaview neighborhood for LGALS1+ MG") +
+  ggtitle("Regional predictive importance in the paraview neighborhood for LGALS1+ MG") +
   labs(x = "Mean standardized importance") +
   theme_linedraw() + 
   theme_als_project(base_size = 6,
@@ -205,7 +205,7 @@ df %>%
                    limits = rev) + 
   scale_x_discrete(expand = c(0, 0)) +
   labs(fill = "Mean\nstandardized\nimportance") +
-  ggtitle("Predictive importance of cells\nin the juxtaview for LGALS1+ MG") +
+  ggtitle("Predictive importance of cells\nin the paraview for LGALS1+ MG") +
   theme_minimal() + 
   theme_als_project(title_size = 7,
                     base_size = 6) + 
@@ -219,7 +219,7 @@ df %>%
         axis.text.y = element_text(margin = margin(r = 1)),
         axis.text.x = element_text(size = 5))
 save_figure(last_plot(),
-            filename = paste0(plots_dir, "misty_importance_heatmap_juxtaview.pdf"),
+            filename = paste0(plots_dir, "misty_importance_heatmap_paraview.pdf"),
             height = 1.3, width = 3.75)  
 
 # Plot of ligands on remaining variance  ----------------------------------

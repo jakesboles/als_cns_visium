@@ -12,4 +12,4 @@
 module load R/4.4.0
 module load hdf5/1.14.1-2-gcc-12.3.0
 
-Rscript "/gpfs/projects/b1169/boles/als_cns_visium/scripts/c2l_downstream_analysis.R"
+Rscript "/gpfs/projects/b1169/boles/als_cns_visium/scripts/07d_c2l_downstream_analysis.R"
