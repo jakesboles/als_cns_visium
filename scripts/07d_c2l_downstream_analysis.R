@@ -251,3 +251,34 @@ joint_tests_df <- list_rbind(compact(joint_tests_list)) %>%
 write.csv(joint_tests_df,
           file = paste0(results_out, "lmer_joint_tests_combined.csv"),
           row.names = F)
+
+message("Plotting cell-type abundance by group and compartment")
+
+p <- stats_df %>%
+  ggplot(aes(x = compartment,
+             y = emmean)) +
+  geom_crossbar(aes(ymin = lower.CL,
+                    ymax = upper.CL,
+                    fill = group),
+                position = position_dodge(width = 1)) +
+  geom_text(aes(label = .group,
+                y = (upper.CL + emmean) / 2,
+                group = group),
+            position = position_dodge(width = 1)) +
+  scale_fill_manual(values = c("dodgerblue1", "magenta1", "chartreuse1")) +
+  facet_wrap(. ~ cell,
+             scales = "free_y") +
+  labs(y = "EMM (log1p q05 abundance)") +
+  theme_bw() +
+  theme(axis.title.x = element_blank(),
+        axis.text = element_text(color = "black"),
+        axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+        legend.position = "none",
+        plot.title = element_text(hjust = 0.5),
+        strip.text = element_text(color = "white", face = "bold"),
+        strip.background = element_rect(fill = "black"))
+ggsave(p,
+       filename = paste0(results_out, "lmer_stats_overview.png"),
+       units = "in", dpi = 600,
+       height = n_tests * 0.9,
+       width = n_tests * 1.2)

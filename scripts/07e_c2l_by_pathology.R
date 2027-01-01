@@ -227,3 +227,78 @@ joint_tests_df <- list_rbind(compact(joint_tests_list)) %>%
 write.csv(joint_tests_df,
           file = paste0(results_out, "lmer_joint_tests_combined_by_pathology.csv"),
           row.names = F)
+
+message("Plotting cell-type abundance by pathology status")
+
+# Tissue-unique/pga-only models have no `tissue` term in their emmeans grid -- fill it in from cell_scope
+stats_df <- stats_df %>%
+  mutate(tissue = case_when(
+    !is.na(tissue) ~ tissue,
+    cell_scope == "mcx_unique" ~ "mcx",
+    cell_scope == "sc_unique" ~ "sc",
+    cell_scope == "mcx_only" ~ "mcx",
+    TRUE ~ NA_character_
+  ))
+
+ptdp_stats <- stats_df %>% filter(feature == "ptdp")
+n_ptdp_cells <- length(unique(ptdp_stats$cell))
+
+p_ptdp <- ptdp_stats %>%
+  ggplot(aes(x = group,
+             y = emmean)) +
+  geom_crossbar(aes(ymin = lower.CL,
+                    ymax = upper.CL,
+                    fill = ptdp),
+                position = position_dodge(width = 1)) +
+  geom_text(aes(label = .group,
+                y = (upper.CL + emmean) / 2,
+                group = ptdp),
+            position = position_dodge(width = 1)) +
+  scale_fill_manual(breaks = c("FALSE", "TRUE"),
+                    values = c("grey70", "firebrick1"),
+                    labels = c("pTDP-", "pTDP+")) +
+  facet_grid(tissue ~ cell,
+             scales = "free_y") +
+  labs(y = "EMM (log1p q05 abundance)", fill = NULL) +
+  theme_bw() +
+  theme(axis.title.x = element_blank(),
+        axis.text = element_text(color = "black"),
+        axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+        legend.position = "bottom",
+        strip.text = element_text(color = "white", face = "bold"),
+        strip.background = element_rect(fill = "black"))
+ggsave(p_ptdp,
+       filename = paste0(results_out, "lmer_stats_overview_ptdp.png"),
+       units = "in", dpi = 600,
+       height = 6,
+       width = n_ptdp_cells * 1.2)
+
+pga_stats <- stats_df %>% filter(feature == "pga")
+n_pga_cells <- length(unique(pga_stats$cell))
+
+p_pga <- pga_stats %>%
+  ggplot(aes(x = pga,
+             y = emmean)) +
+  geom_crossbar(aes(ymin = lower.CL,
+                    ymax = upper.CL,
+                    fill = pga)) +
+  geom_text(aes(label = .group,
+                y = (upper.CL + emmean) / 2)) +
+  scale_fill_manual(breaks = c("FALSE", "TRUE"),
+                    values = c("grey70", "darkorange1"),
+                    labels = c("pGA-", "pGA+")) +
+  facet_wrap(. ~ cell,
+             scales = "free_y",
+             nrow = 1) +
+  labs(y = "EMM (log1p q05 abundance)", fill = NULL) +
+  theme_bw() +
+  theme(axis.title.x = element_blank(),
+        axis.text = element_text(color = "black"),
+        legend.position = "bottom",
+        strip.text = element_text(color = "white", face = "bold"),
+        strip.background = element_rect(fill = "black"))
+ggsave(p_pga,
+       filename = paste0(results_out, "lmer_stats_overview_pga.png"),
+       units = "in", dpi = 600,
+       height = 4,
+       width = n_pga_cells * 1.2)
